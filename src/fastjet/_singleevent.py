@@ -290,6 +290,8 @@ class _classsingleevent:
             raise ValueError("Must provide at least one njets!")
         if any(njet <= 0 for njet in njets):
             raise ValueError("Requested njets must be > 0!")
+        if measure_definition == "OriginalGeometricMeasure" and Rcutoff is None:
+            raise ValueError("OriginalGeometricMeasure needs Rcutoff, its jet radius R")
 
         double_max = 999.0
         int_max = 999
