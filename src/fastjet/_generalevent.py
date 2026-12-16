@@ -26,6 +26,30 @@ def _child_keys(layout):
     return range(len(layout.contents)) if layout.is_union else layout.fields
 
 
+def _check_missing(query, data):
+    """Raise unless each option level of the packed query is missing where the data is."""
+    if query.is_option:
+        if not data.is_option or not np.array_equal(
+            query.mask_as_bool(valid_when=False), data.mask_as_bool(valid_when=False)
+        ):
+            raise ValueError(
+                "The input does not match the clustered data: its missing values "
+                "are not where the data's are"
+            )
+        _check_missing(query.content, data.content)
+    elif data.is_option:
+        _check_missing(query, data.content)
+    elif query.is_list and data.is_list:
+        _check_missing(query.content, data.content)
+    elif query.is_union and data.is_union:
+        for q, d in zip(query.contents, data.contents):
+            _check_missing(q, d)
+    elif query.is_record and data.is_record:
+        for field in query.fields:
+            if data.has_field(field):
+                _check_missing(query.content(field), data.content(field))
+
+
 class _classgeneralevent:
     def __init__(self, data, jetdef):
         self.jetdef = jetdef
@@ -1212,6 +1236,7 @@ class _classgeneralevent:
             self._cluster(_pack(self.data))
             self._packed = True
         data_inp = _pack(data_inp)
+        _check_missing(data_inp.layout, self.data.layout)
         self._cluster_inputs = []
         self._bread_list_input = []
         self._input_mapping = []

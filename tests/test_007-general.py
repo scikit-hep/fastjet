@@ -1535,6 +1535,28 @@ def test_query_not_matching_the_data():
         cluster.has_parents(ak.zip({"a": jet[:1], "b": jet[:1]}, depth_limit=1))
 
 
+def test_query_missing_where_the_data_is_not():
+    def p(px):
+        return {"px": px, "py": 2.0, "pz": 1.0, "E": 100.0}
+
+    events = ak.Array(
+        [[[p(1.0), p(1.1)]], [[p(5.0)]], [[p(-7.0), p(7.0)]]], with_name="Momentum4D"
+    )
+    jetdef = fastjet.JetDefinition(fastjet.antikt_algorithm, 0.6)
+    cluster = fastjet.ClusterSequence(ak.mask(events, [True, False, True]), jetdef)
+    jets = fastjet.ClusterSequence(events, jetdef).inclusive_jets()[..., 0]
+
+    with pytest.raises(ValueError, match="missing values"):
+        cluster.get_parents(ak.mask(jets, [False, True, True]))
+
+    kept = events[[0, 2]]
+    alone = fastjet.ClusterSequence(kept, jetdef)
+    expected = alone.get_parents(ak.to_packed(alone.inclusive_jets()[..., 0]))
+    result = cluster.get_parents(ak.mask(jets, [True, False, True]))
+    assert result[[0, 2]].to_list() == expected.to_list()
+    assert result[1] is None
+
+
 def test_record_with_non_collection_fields():
     a, b = _flat_collections()
     data = ak.zip(
