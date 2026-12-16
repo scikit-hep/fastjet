@@ -99,19 +99,6 @@ private:
   py::ssize_t njets_;
 };
 
-// fastjet::Error does not derive from std::exception, so pybind11 would turn
-// it into an opaque "unknown exception"; surface its message instead.  (An
-// Error thrown inside the FastJet shared libraries may not match this catch
-// on macOS, where its type_info is not shared with this module; FastJet then
-// still prints the message to stderr.)
-template <typename F> void rethrow_fastjet_errors(F &&f) {
-  try {
-    f();
-  } catch (const fj::Error &e) {
-    throw std::runtime_error(e.message());
-  }
-}
-
 // Evaluates `fn` on every jet.  Jets without constituents give NaN.
 py::array_t<double> apply_function(const fj::FunctionOfPseudoJet<double> &fn,
                                    const JetBatch &jets) {
@@ -119,13 +106,11 @@ py::array_t<double> apply_function(const fj::FunctionOfPseudoJet<double> &fn,
   double *values = out.mutable_data();
   {
     py::gil_scoped_release release;
-    rethrow_fastjet_errors([&] {
-      std::vector<fj::PseudoJet> constituents;
-      for (py::ssize_t j = 0; j < jets.size(); ++j) {
-        jets.constituents(j, constituents);
-        values[j] = constituents.empty() ? nan : fn(fj::join(constituents));
-      }
-    });
+    std::vector<fj::PseudoJet> constituents;
+    for (py::ssize_t j = 0; j < jets.size(); ++j) {
+      jets.constituents(j, constituents);
+      values[j] = constituents.empty() ? nan : fn(fj::join(constituents));
+    }
   }
   return out;
 }
@@ -208,19 +193,13 @@ nsubjettiness(const array_d &px, const array_d &py, const array_d &pz,
               const std::string &measure, const params_t &measure_params,
               const std::string &measure_type) {
   const JetBatch jets(px, py, pz, E, offsets);
-  std::unique_ptr<fj::FunctionOfPseudoJet<double>> fn;
-  rethrow_fastjet_errors([&] {
-    const auto axes_def = make_axes(axes, axes_params);
-    const auto measure_def =
-        make_measure(measure, measure_params, measure_type);
-    if (M > 0) {
-      fn = std::make_unique<fjc::NsubjettinessRatio>(N, M, *axes_def,
-                                                     *measure_def);
-    } else {
-      fn = std::make_unique<fjc::Nsubjettiness>(N, *axes_def, *measure_def);
-    }
-  });
-  return apply_function(*fn, jets);
+  const auto axes_def = make_axes(axes, axes_params);
+  const auto measure_def = make_measure(measure, measure_params, measure_type);
+  if (M > 0) {
+    return apply_function(
+        fjc::NsubjettinessRatio(N, M, *axes_def, *measure_def), jets);
+  }
+  return apply_function(fjc::Nsubjettiness(N, *axes_def, *measure_def), jets);
 }
 
 // ---------------------------------------------------------------------------
@@ -280,10 +259,8 @@ energy_correlator(const array_d &px, const array_d &py, const array_d &pz,
                   const std::string &name, const params_t &params,
                   const std::string &measure, const std::string &strategy) {
   const JetBatch jets(px, py, pz, E, offsets);
-  std::unique_ptr<fj::FunctionOfPseudoJet<double>> fn;
-  rethrow_fastjet_errors(
-      [&] { fn = make_energy_correlator(name, params, measure, strategy); });
-  return apply_function(*fn, jets);
+  return apply_function(
+      *make_energy_correlator(name, params, measure, strategy), jets);
 }
 
 // ---------------------------------------------------------------------------
@@ -372,39 +349,37 @@ py::tuple softdrop(const array_d &px, const array_d &py, const array_d &pz,
     std::int64_t *counts = out_counts.mutable_data();
 
     py::gil_scoped_release release;
-    rethrow_fastjet_errors([&] {
-      std::vector<fj::PseudoJet> constituents;
-      for (py::ssize_t j = 0; j < n; ++j) {
-        jets.constituents(j, constituents);
-        gpx[j] = gpy[j] = gpz[j] = gE[j] = 0.0;
-        dR[j] = sym[j] = mu[j] = nan;
-        counts[j] = 0;
-        if (constituents.empty()) {
-          continue;
-        }
-        // the groomed jet refers to `cs`: read it before `cs` goes away
-        const fj::ClusterSequence cs(constituents, jet_def);
-        const fj::PseudoJet groomed = sd(cs.exclusive_jets(1).front());
-        gpx[j] = groomed.px();
-        gpy[j] = groomed.py();
-        gpz[j] = groomed.pz();
-        gE[j] = groomed.E();
-        if (const auto *s = softdrop_structure(groomed)) {
-          dR[j] = s->delta_R();
-          sym[j] = s->symmetry();
-          mu[j] = s->mu();
-        }
-        if (groomed.has_constituents()) {
-          const std::size_t first = kept.size();
-          for (const auto &c : groomed.constituents()) {
-            kept.push_back(c.user_index());
-          }
-          std::sort(kept.begin() + static_cast<std::ptrdiff_t>(first),
-                    kept.end());
-          counts[j] = static_cast<std::int64_t>(kept.size() - first);
-        }
+    std::vector<fj::PseudoJet> constituents;
+    for (py::ssize_t j = 0; j < n; ++j) {
+      jets.constituents(j, constituents);
+      gpx[j] = gpy[j] = gpz[j] = gE[j] = 0.0;
+      dR[j] = sym[j] = mu[j] = nan;
+      counts[j] = 0;
+      if (constituents.empty()) {
+        continue;
       }
-    });
+      // the groomed jet refers to `cs`: read it before `cs` goes away
+      const fj::ClusterSequence cs(constituents, jet_def);
+      const fj::PseudoJet groomed = sd(cs.exclusive_jets(1).front());
+      gpx[j] = groomed.px();
+      gpy[j] = groomed.py();
+      gpz[j] = groomed.pz();
+      gE[j] = groomed.E();
+      if (const auto *s = softdrop_structure(groomed)) {
+        dR[j] = s->delta_R();
+        sym[j] = s->symmetry();
+        mu[j] = s->mu();
+      }
+      if (groomed.has_constituents()) {
+        const std::size_t first = kept.size();
+        for (const auto &c : groomed.constituents()) {
+          kept.push_back(c.user_index());
+        }
+        std::sort(kept.begin() + static_cast<std::ptrdiff_t>(first),
+                  kept.end());
+        counts[j] = static_cast<std::int64_t>(kept.size() - first);
+      }
+    }
   }
   py::array_t<std::int64_t> out_kept(kept.size());
   std::copy(kept.begin(), kept.end(), out_kept.mutable_data());
@@ -415,6 +390,19 @@ py::tuple softdrop(const array_d &px, const array_d &py, const array_d &pz,
 } // namespace
 
 void register_contrib(py::module_ &m) {
+  // fastjet::Error does not derive from std::exception, so pybind11 would
+  // report it as an unknown exception.  On macOS an Error thrown inside the
+  // FastJet shared libraries still escapes this catch (its type_info is not
+  // shared with this module); FastJet prints its message to stderr.
+  py::register_exception_translator([](std::exception_ptr p) {
+    try {
+      if (p) {
+        std::rethrow_exception(p);
+      }
+    } catch (const fj::Error &e) {
+      PyErr_SetString(PyExc_RuntimeError, e.message().c_str());
+    }
+  });
   m.def("contrib_nsubjettiness", &nsubjettiness, "px"_a, "py"_a, "pz"_a, "E"_a,
         "offsets"_a, "N"_a, "M"_a, "axes"_a, "axes_params"_a, "measure"_a,
         "measure_params"_a, "measure_type"_a,

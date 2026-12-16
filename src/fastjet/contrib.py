@@ -35,7 +35,7 @@ import dataclasses
 import math
 import numbers
 from dataclasses import KW_ONLY, dataclass
-from typing import Any, ClassVar
+from typing import Any
 
 import awkward as ak
 import numpy as np
@@ -148,11 +148,7 @@ class _Jets:
             self.args: tuple[np.ndarray, ...] = ()
             return
         flat = [
-            np.ascontiguousarray(
-                ak.to_numpy(ak.flatten(x, axis=1), allow_missing=False),
-                dtype=np.float64,
-            )
-            for x in momenta
+            ak.to_numpy(ak.flatten(x, axis=1), allow_missing=False) for x in momenta
         ]
         offsets = np.zeros(len(self.counts) + 1, dtype=np.int64)
         np.cumsum(ak.to_numpy(self.counts), out=offsets[1:])
@@ -188,11 +184,7 @@ class _Callable:
             )
         # one jet: a flat list of constituents
         if jets.layout.branch_depth == (False, 1):
-            one_jet = ak.contents.ListOffsetArray(
-                ak.index.Index64(np.array([0, len(jets)], dtype=np.int64)),
-                jets.layout,
-            )
-            return self(ak.Array(one_jet, behavior=jets.behavior, attrs=jets.attrs))[0]
+            return self(jets[np.newaxis])[0]
 
         found = False
 
@@ -231,19 +223,11 @@ class _JetFunction(_Callable):
 class _Spec:
     """Common behavior of the frozen dataclasses in this module."""
 
-    _cpp_name: ClassVar[str]
-
-    def __init_subclass__(cls, **kwargs: Any) -> None:
-        super().__init_subclass__(**kwargs)
-        if cls.__module__ == __name__:
-            cls._cpp_name = cls.__name__
-
     def __post_init__(self) -> None:
         # C++ takes the int fields as (unsigned) int: a float would be truncated, a negative wrap
         for f in dataclasses.fields(self):
             if f.type == "int":
-                minimum = -1 if f.name == "angles" else 0
-                _check_int(f.name, getattr(self, f.name), minimum)
+                _check_int(f.name, getattr(self, f.name), f.metadata.get("min", 0))
 
     def _positional_values(self) -> list[Any]:
         """Constructor arguments in C++ order, dropping trailing defaults."""
@@ -272,10 +256,6 @@ def _check_int(name: str, value: int, minimum: int) -> None:
         or value < minimum
     ):
         raise ValueError(f"{name} must be an integer >= {minimum}, not {value!r}")
-
-
-def _check_positive(name: str, value: int) -> None:
-    _check_int(name, value, 1)
 
 
 # ---------------------------------------------------------------------------
@@ -418,11 +398,7 @@ class MultiPass_Axes(AxesDefinition):
     not reproducible from call to call and concurrent calls share its state.
     """
 
-    Npass: int
-
-    def __post_init__(self) -> None:
-        _check_positive("Npass", self.Npass)
-        super().__post_init__()
+    Npass: int = dataclasses.field(metadata={"min": 1})
 
 
 @dataclass(frozen=True, repr=False)
@@ -462,16 +438,14 @@ _DEFAULT_MEASURE_TYPES = ("pt_R", "E_theta", "lorentz_dot", "perp_lorentz_dot")
 class MeasureDefinition(_Spec):
     """Base class of the N-subjettiness measure definitions."""
 
-    def _measure_type(self) -> str:
-        return "pt_R"
 
-
+@dataclass(frozen=True, repr=False)
 class _DefaultMeasure(MeasureDefinition):
-    def _measure_type(self) -> str:
-        return self.measure_type  # type: ignore[attr-defined,no-any-return]
+    _: KW_ONLY
+    measure_type: str = "pt_R"
 
     def __post_init__(self) -> None:
-        _check_choice("measure_type", self.measure_type, _DEFAULT_MEASURE_TYPES)  # type: ignore[attr-defined]
+        _check_choice("measure_type", self.measure_type, _DEFAULT_MEASURE_TYPES)
 
 
 @dataclass(frozen=True, repr=False)
@@ -480,8 +454,6 @@ class NormalizedMeasure(_DefaultMeasure):
 
     beta: float
     R0: float
-    _: KW_ONLY
-    measure_type: str = "pt_R"
 
 
 @dataclass(frozen=True, repr=False)
@@ -489,8 +461,6 @@ class UnnormalizedMeasure(_DefaultMeasure):
     """Default measure with angular exponent ``beta``, without normalization."""
 
     beta: float
-    _: KW_ONLY
-    measure_type: str = "pt_R"
 
 
 @dataclass(frozen=True, repr=False)
@@ -500,8 +470,6 @@ class NormalizedCutoffMeasure(_DefaultMeasure):
     beta: float
     R0: float
     Rcutoff: float
-    _: KW_ONLY
-    measure_type: str = "pt_R"
 
 
 @dataclass(frozen=True, repr=False)
@@ -510,8 +478,6 @@ class UnnormalizedCutoffMeasure(_DefaultMeasure):
 
     beta: float
     Rcutoff: float
-    _: KW_ONLY
-    measure_type: str = "pt_R"
 
 
 @dataclass(frozen=True, repr=False)
@@ -565,16 +531,35 @@ def _nsubjettiness_args(axes: AxesDefinition, measure: MeasureDefinition) -> tup
             f"measure must be a MeasureDefinition, not {type(measure).__name__}"
         )
     return (
-        axes._cpp_name,
+        type(axes).__name__,
         axes._positional_values(),
-        measure._cpp_name,
+        type(measure).__name__,
         measure._positional_values(),
-        measure._measure_type(),
+        getattr(measure, "measure_type", "pt_R"),
     )
 
 
+class _NsubjettinessBase(_JetFunction, _Spec):
+    N: int
+    axes: AxesDefinition
+    measure: MeasureDefinition
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        _nsubjettiness_args(self.axes, self.measure)
+
+    def _evaluate(self, *jets: np.ndarray) -> np.ndarray:
+        # C++ computes the ratio tau_N / tau_M when M > 0
+        return fastjet._ext.contrib_nsubjettiness(  # type: ignore[no-any-return]
+            *jets,
+            self.N,
+            getattr(self, "M", 0),
+            *_nsubjettiness_args(self.axes, self.measure),
+        )
+
+
 @dataclass(frozen=True, repr=False)
-class Nsubjettiness(_JetFunction, _Spec):
+class Nsubjettiness(_NsubjettinessBase):
     """N-subjettiness tau_N of each jet (``fastjet::contrib::Nsubjettiness``).
 
     Args:
@@ -583,23 +568,13 @@ class Nsubjettiness(_JetFunction, _Spec):
         measure: how tau is measured, e.g. ``NormalizedMeasure(beta=1.0, R0=0.8)``.
     """
 
-    N: int
+    N: int = dataclasses.field(metadata={"min": 1})
     axes: AxesDefinition
     measure: MeasureDefinition
 
-    def __post_init__(self) -> None:
-        _check_positive("N", self.N)
-        super().__post_init__()
-        _nsubjettiness_args(self.axes, self.measure)
-
-    def _evaluate(self, *jets: np.ndarray) -> np.ndarray:
-        return fastjet._ext.contrib_nsubjettiness(  # type: ignore[no-any-return]
-            *jets, self.N, 0, *_nsubjettiness_args(self.axes, self.measure)
-        )
-
 
 @dataclass(frozen=True, repr=False)
-class NsubjettinessRatio(_JetFunction, _Spec):
+class NsubjettinessRatio(_NsubjettinessBase):
     """The ratio tau_N / tau_M of each jet (``fastjet::contrib::NsubjettinessRatio``).
 
     Args:
@@ -609,21 +584,10 @@ class NsubjettinessRatio(_JetFunction, _Spec):
         measure: how tau is measured, e.g. ``NormalizedMeasure(beta=1.0, R0=0.8)``.
     """
 
-    N: int
-    M: int
+    N: int = dataclasses.field(metadata={"min": 1})
+    M: int = dataclasses.field(metadata={"min": 1})
     axes: AxesDefinition
     measure: MeasureDefinition
-
-    def __post_init__(self) -> None:
-        _check_positive("N", self.N)
-        _check_positive("M", self.M)
-        super().__post_init__()
-        _nsubjettiness_args(self.axes, self.measure)
-
-    def _evaluate(self, *jets: np.ndarray) -> np.ndarray:
-        return fastjet._ext.contrib_nsubjettiness(  # type: ignore[no-any-return]
-            *jets, self.N, self.M, *_nsubjettiness_args(self.axes, self.measure)
-        )
 
 
 # ---------------------------------------------------------------------------
@@ -650,7 +614,7 @@ class _EnergyCorrelatorBase(_JetFunction, _Spec):
     def _evaluate(self, *jets: np.ndarray) -> np.ndarray:
         return fastjet._ext.contrib_energy_correlator(  # type: ignore[no-any-return]
             *jets,
-            self._cpp_name,
+            type(self).__name__,
             self._positional_values(),
             self.measure,
             self.strategy,
@@ -709,7 +673,7 @@ class EnergyCorrelatorGeneralized(_EnergyCorrelatorBase):
     ``angles=-1`` takes all N(N-1)/2 angles, i.e. the normalized ECF(N, beta).
     """
 
-    angles: int
+    angles: int = dataclasses.field(metadata={"min": -1})
     N: int
     beta: float
 
