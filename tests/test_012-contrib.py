@@ -204,6 +204,15 @@ def test_layouts():
     # extra nesting
     nested = ak.unflatten(jets, [len(jets) - 2, 2])
     assert _close(ak.flatten(tau2(nested), axis=1), expected)
+    # jets inside records: events with other fields, and jet records with a constituents field
+    events = ak.zip({"jets": jets, "njets": ak.num(jets)}, depth_limit=1)
+    assert _close(tau2(events).jets, expected)
+    jet_records = ak.zip(
+        {x: ak.sum(jets[x], axis=-1) for x in ("px", "py", "pz", "E")}
+        | {"constituents": jets},
+        depth_limit=2,
+    )
+    assert _close(tau2(jet_records).constituents, expected)
     # missing jets stay missing
     masked = ak.mask(jets, ak.num(jets, axis=-1) > 10)
     assert ak.all(ak.is_none(tau2(masked), axis=1) == ak.is_none(masked, axis=1))
@@ -282,6 +291,14 @@ def test_errors():
         contrib.EnergyCorrelatorN2(1.0, measure="pt")
     with pytest.raises(ValueError, match="N must be"):
         contrib.Nsubjettiness(0, AXES, MEASURE)
+    with pytest.raises(ValueError, match="N must be"):
+        contrib.Nsubjettiness(2.5, AXES, MEASURE)
+    with pytest.raises(ValueError, match="N must be"):
+        contrib.EnergyCorrelator(-1, 1.0)
+    with pytest.raises(ValueError, match="angles must be"):
+        contrib.EnergyCorrelatorGeneralized(-2, 3, 1.0)
+    with pytest.raises(ValueError, match="nExtra must be"):
+        contrib.Comb_GenKT_Axes(2.5, 1.0)
     with pytest.raises(TypeError, match="AxesDefinition"):
         contrib.Nsubjettiness(2, "OnePass_KT_Axes", MEASURE)
     with pytest.raises(TypeError, match="awkward"):
@@ -324,6 +341,10 @@ def test_dask():
     assert columns == frozenset({"px", "py", "pz", "E", "charge"})
 
     assert _close(lazy_tau21.compute(), tau21(jets))
+    devents = dak.from_awkward(
+        ak.zip({"jets": jets, "njets": ak.num(jets)}, depth_limit=1), npartitions=3
+    )
+    assert _close(tau21(devents).jets.compute(), tau21(jets))
     assert ak.all(
         lazy_charge.compute() == ak.sum(sd(jets).constituents.charge, axis=-1)
     )

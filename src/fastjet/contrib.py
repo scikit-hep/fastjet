@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import dataclasses
 import math
+import numbers
 from dataclasses import KW_ONLY, dataclass
 from typing import Any, ClassVar
 
@@ -125,7 +126,8 @@ def _is_jet_list(layout: ak.contents.Content) -> bool:
     content = layout.content
     while content.is_option or content.is_indexed:
         content = content.content
-    return content.is_record
+    # records holding lists of their own (jets with constituents) are not constituents
+    return content.is_record and content.branch_depth == (False, 1)
 
 
 class _Jets:
@@ -172,7 +174,7 @@ class _Callable:
         if _is_dask(jets):
             import dask_awkward as dak
 
-            if jets.ndim < 2:
+            if jets.form.branch_depth == (False, 1):
                 raise ValueError(
                     "a dask-awkward array of jets needs at least two dimensions "
                     "(jets, constituents)"
@@ -184,7 +186,8 @@ class _Callable:
             raise TypeError(
                 f"expected an awkward or dask-awkward Array, not {type(jets).__name__}"
             )
-        if jets.ndim == 1:  # one jet: a flat list of constituents
+        # one jet: a flat list of constituents
+        if jets.layout.branch_depth == (False, 1):
             one_jet = ak.contents.ListOffsetArray(
                 ak.index.Index64(np.array([0, len(jets)], dtype=np.int64)),
                 jets.layout,
@@ -235,6 +238,13 @@ class _Spec:
         if cls.__module__ == __name__:
             cls._cpp_name = cls.__name__
 
+    def __post_init__(self) -> None:
+        # C++ takes the int fields as (unsigned) int: a float would be truncated, a negative wrap
+        for f in dataclasses.fields(self):
+            if f.type == "int":
+                minimum = -1 if f.name == "angles" else 0
+                _check_int(f.name, getattr(self, f.name), minimum)
+
     def _positional_values(self) -> list[Any]:
         """Constructor arguments in C++ order, dropping trailing defaults."""
         values = [
@@ -255,9 +265,17 @@ def _check_choice(name: str, value: str, choices: tuple[str, ...]) -> None:
         raise ValueError(f"{name} must be one of {choices}, not {value!r}")
 
 
+def _check_int(name: str, value: int, minimum: int) -> None:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, numbers.Integral)
+        or value < minimum
+    ):
+        raise ValueError(f"{name} must be an integer >= {minimum}, not {value!r}")
+
+
 def _check_positive(name: str, value: int) -> None:
-    if value < 1:
-        raise ValueError(f"{name} must be >= 1, not {value!r}")
+    _check_int(name, value, 1)
 
 
 # ---------------------------------------------------------------------------
@@ -394,12 +412,17 @@ class OnePass_GenET_GenKT_Axes(AxesDefinition):
 
 @dataclass(frozen=True, repr=False)
 class MultiPass_Axes(AxesDefinition):
-    """kT axes, then ``Npass`` passes of minimization from random seeds."""
+    """kT axes, then ``Npass`` passes of minimization from random seeds.
+
+    The seeds come from C ``rand()``, a process-wide generator, so results are
+    not reproducible from call to call and concurrent calls share its state.
+    """
 
     Npass: int
 
     def __post_init__(self) -> None:
         _check_positive("Npass", self.Npass)
+        super().__post_init__()
 
 
 @dataclass(frozen=True, repr=False)
@@ -566,6 +589,7 @@ class Nsubjettiness(_JetFunction, _Spec):
 
     def __post_init__(self) -> None:
         _check_positive("N", self.N)
+        super().__post_init__()
         _nsubjettiness_args(self.axes, self.measure)
 
     def _evaluate(self, *jets: np.ndarray) -> np.ndarray:
@@ -593,6 +617,7 @@ class NsubjettinessRatio(_JetFunction, _Spec):
     def __post_init__(self) -> None:
         _check_positive("N", self.N)
         _check_positive("M", self.M)
+        super().__post_init__()
         _nsubjettiness_args(self.axes, self.measure)
 
     def _evaluate(self, *jets: np.ndarray) -> np.ndarray:
@@ -618,6 +643,7 @@ class _EnergyCorrelatorBase(_JetFunction, _Spec):
     strategy: str = "storage_array"
 
     def __post_init__(self) -> None:
+        super().__post_init__()
         _check_choice("measure", self.measure, ("pt_R", "E_theta", "E_inv"))
         _check_choice("strategy", self.strategy, ("storage_array", "slow"))
 
