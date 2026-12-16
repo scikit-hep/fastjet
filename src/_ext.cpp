@@ -9,9 +9,26 @@
 #include <unordered_map>
 #include <vector>
 
+// pybind11 compiles this module with -fvisibility=hidden, while the FastJet
+// and fjcontrib libraries are built with default visibility.  Classes whose
+// virtual functions are all inline (fastjet::Error, the structure SoftDrop
+// attaches to its jets, ...) get a type_info in every image that uses them,
+// and on macOS the copy for a hidden type never matches the library's: on
+// arm64 libc++ compares it by address instead of by name, and on x86_64 dyld
+// does not merge it with the library's.  An Error thrown inside libfastjet
+// would then escape a catch of fastjet::Error here, and dynamic_cast (as in
+// PseudoJet::has_structure_of) would reject structures made in the libraries.
+// Declaring the FastJet types with default visibility, as the libraries do,
+// makes both sides agree.  (Linux compares type_info by name either way.)
+// Every source file of this module must include FastJet headers this way:
+// the linker keeps one copy of each type_info, possibly a hidden one.
+#if defined(__GNUC__)
+#pragma GCC visibility push(default)
+#endif
 #include <fastjet/AreaDefinition.hh>
 #include <fastjet/ClusterSequence.hh>
 #include <fastjet/ClusterSequenceArea.hh>
+#include <fastjet/Error.hh>
 #include <fastjet/GhostedAreaSpec.hh>
 #include <fastjet/JetDefinition.hh>
 #include <fastjet/PseudoJet.hh>
@@ -19,6 +36,9 @@
 #include <fastjet/contrib/LundGenerator.hh>
 #include <fastjet/contrib/Njettiness.hh>
 #include <fastjet/contrib/SoftDrop.hh>
+#if defined(__GNUC__)
+#pragma GCC visibility pop
+#endif
 
 #include <pybind11/numpy.h>
 #include <pybind11/operators.h>
@@ -156,6 +176,19 @@ output_wrapper interfacemulti(array_d pxi, array_d pyi, array_d pzi, array_d Ei,
 
 PYBIND11_MODULE(_ext, m) {
   using namespace fastjet;
+
+  // fastjet::Error does not derive from std::exception, so pybind11 would
+  // report it as "Caught an unknown exception!"; raise its message instead.
+  py::register_exception_translator([](std::exception_ptr p) {
+    try {
+      if (p) {
+        std::rethrow_exception(p);
+      }
+    } catch (const fastjet::Error &e) {
+      PyErr_SetString(PyExc_RuntimeError, e.message().c_str());
+    }
+  });
+
   m.def("interfacemulti", &interfacemulti,
         py::return_value_policy::take_ownership);
   /// Jet algorithm definitions
