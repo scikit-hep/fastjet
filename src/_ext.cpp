@@ -9,19 +9,11 @@
 #include <unordered_map>
 #include <vector>
 
-// pybind11 compiles this module with -fvisibility=hidden, while the FastJet
-// and fjcontrib libraries are built with default visibility.  Classes whose
-// virtual functions are all inline (fastjet::Error, the structure SoftDrop
-// attaches to its jets, ...) get a type_info in every image that uses them,
-// and on macOS the copy for a hidden type never matches the library's: on
-// arm64 libc++ compares it by address instead of by name, and on x86_64 dyld
-// does not merge it with the library's.  An Error thrown inside libfastjet
-// would then escape a catch of fastjet::Error here, and dynamic_cast (as in
-// PseudoJet::has_structure_of) would reject structures made in the libraries.
-// Declaring the FastJet types with default visibility, as the libraries do,
-// makes both sides agree.  (Linux compares type_info by name either way.)
-// Every source file of this module must include FastJet headers this way:
-// the linker keeps one copy of each type_info, possibly a hidden one.
+// pybind11 compiles this module with -fvisibility=hidden, but the FastJet
+// libraries use default visibility. Types whose virtuals are all inline
+// (fastjet::Error, SoftDrop's structure) then get a hidden type_info here that
+// macOS never matches to the libraries' copy, so catch and dynamic_cast fail.
+// Every source file of this module must include FastJet headers this way.
 #if defined(__GNUC__)
 #pragma GCC visibility push(default)
 #endif
