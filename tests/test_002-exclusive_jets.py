@@ -1301,6 +1301,8 @@ def test_njettiness_original_geometric_measure_uses_rcutoff(layout):
     # the measure's only parameter is its radius R: beta must not change it
     assert taus(Rcutoff=0.4, beta=2.0) == pytest.approx(expected)
     assert taus(Rcutoff=0.8) != pytest.approx(expected)
+    with pytest.raises(RuntimeError):
+        taus(Rcutoff=0.0)
 
     with pytest.raises(ValueError, match="Rcutoff"):
         cluster.njettiness(measure_definition="OriginalGeometricMeasure")

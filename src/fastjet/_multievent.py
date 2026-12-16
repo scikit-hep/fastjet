@@ -326,7 +326,7 @@ class _classmultievent:
             njets,
             beta,
             R0,
-            Rcutoff or double_max,
+            double_max if Rcutoff is None else Rcutoff,
             nPass or int_max,
             akAxesR0 or double_max,
         )
