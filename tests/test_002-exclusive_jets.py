@@ -1319,6 +1319,8 @@ def test_njettiness_original_geometric_measure_uses_rcutoff(layout):
         ({"axes_definition": "Manual_Axes"}, "user-supplied axes"),
         ({"axes_definition": "OnePass_Manual_Axes"}, "user-supplied axes"),
         ({"axes_definition": "NotAnAxes"}, "OnePass_WTA_KT_Axes"),
+        ({"axes_definition": "AntiKT_Axes"}, "akAxesR0"),
+        ({"axes_definition": "OnePass_AntiKT_Axes"}, "akAxesR0"),
     ],
     ids=[
         "GeometricCutoffMeasure",
@@ -1328,9 +1330,28 @@ def test_njettiness_original_geometric_measure_uses_rcutoff(layout):
         "Manual_Axes",
         "OnePass_Manual_Axes",
         "unknown_axes",
+        "AntiKT_Axes_without_akAxesR0",
+        "OnePass_AntiKT_Axes_without_akAxesR0",
     ],
 )
 def test_njettiness_rejects_unknown_definitions(layout, kwargs, match):
     cluster = _njettiness_cluster(layout)
     with pytest.raises(ValueError, match=match):
         cluster.njettiness(**kwargs)
+
+
+@pytest.mark.parametrize("layout", ["single", "multi", "general"])
+def test_njettiness_explicit_zero_is_not_a_default(layout):
+    cluster = _njettiness_cluster(layout)
+
+    def taus(**kwargs):
+        result = cluster.njettiness(njets=[1, 2, 3], **kwargs)
+        return ak.flatten(result, axis=None).to_list()
+
+    # zero passes of refinement leave the KT_Axes seed axes unchanged
+    assert taus(axes_definition="MultiPass_Axes", nPass=0) == pytest.approx(
+        taus(axes_definition="KT_Axes")
+    )
+    assert taus(axes_definition="AntiKT_Axes", akAxesR0=0.0) != pytest.approx(
+        taus(axes_definition="AntiKT_Axes", akAxesR0=999.0)
+    )
