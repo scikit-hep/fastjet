@@ -19,6 +19,10 @@ class _classgeneralevent:
 
         self._input_mapping = []
         self.multi_layered_listoffset(self.data, ())
+        if not self._clusterable_level:
+            raise TypeError(
+                "No collection with px, py, pz and E fields was found in the input"
+            )
         for i in range(len(self._clusterable_level)):
             self._clusterable_level[i] = ak.Array(
                 self._clusterable_level[i].layout.to_ListOffsetArray64(True),
@@ -49,35 +53,32 @@ class _classgeneralevent:
         return data.layout.is_indexed
 
     def multi_layered_listoffset_input(self, data, crumb_list):
-        if data.layout.is_union:
+        if data.layout.is_numpy or data.layout.is_unknown:
+            return  # no particles here, e.g. a per-event scalar field
+        elif data.layout.is_union:
             for i in range(len(data.layout.contents)):
                 temp_crumb = crumb_list + (i,)
-                if self._check_subtree_input(ak.Array(data.layout.contents[i])):
-                    self._bread_list_input.append(crumb_list)
-                    return
-                self.multi_layered_listoffset_input(
-                    ak.Array(
-                        data.layout.contents[i],
-                        behavior=data.behavior,
-                        attrs=data.attrs,
-                    ),
-                    temp_crumb,
+                content = ak.Array(
+                    data.layout.contents[i],
+                    behavior=data.behavior,
+                    attrs=data.attrs,
                 )
+                if self._check_subtree_input(content):
+                    self._bread_list_input.append(temp_crumb)
+                else:
+                    self.multi_layered_listoffset_input(content, temp_crumb)
         elif data.layout.is_record:
             for elem in data.layout.fields:
                 temp_crumb = crumb_list + (elem,)
-                if self._check_subtree_input(ak.Array(data.layout.content(elem))):
-                    self._bread_list_input.append(crumb_list)
-                    return
-                self.multi_layered_listoffset_input(
-                    ak.Array(
-                        data.layout.content(elem),
-                        behavior=data.behavior,
-                        attrs=data.attrs,
-                    ),
-                    temp_crumb,
+                field = ak.Array(
+                    data.layout.content(elem),
+                    behavior=data.behavior,
+                    attrs=data.attrs,
                 )
-            return
+                if self._check_subtree_input(field):
+                    self._bread_list_input.append(temp_crumb)
+                else:
+                    self.multi_layered_listoffset_input(field, temp_crumb)
         elif self._check_record(ak.Array(data.layout.content)):
             attributes = dir(data)
             if (
@@ -111,47 +112,32 @@ class _classgeneralevent:
             )
 
     def multi_layered_listoffset(self, data, crumb_list):
-        if data.layout.is_union:
+        if data.layout.is_numpy or data.layout.is_unknown:
+            return  # no particles here, e.g. a per-event scalar field
+        elif data.layout.is_union:
             for i in range(len(data.layout.contents)):
                 temp_crumb = crumb_list + (i,)
-                if self._check_subtree(
-                    ak.Array(
-                        data.layout.contents[i],
-                        behavior=data.behavior,
-                        attrs=data.attrs,
-                    )
-                ):
-                    self._bread_list.append(crumb_list)
-                    return
-                self.multi_layered_listoffset(
-                    ak.Array(
-                        data.layout.contents[i],
-                        behavior=data.behavior,
-                        attrs=data.attrs,
-                    ),
-                    temp_crumb,
+                content = ak.Array(
+                    data.layout.contents[i],
+                    behavior=data.behavior,
+                    attrs=data.attrs,
                 )
+                if self._check_subtree(content):
+                    self._bread_list.append(temp_crumb)
+                else:
+                    self.multi_layered_listoffset(content, temp_crumb)
         elif data.layout.is_record:
             for elem in data.layout.fields:
                 temp_crumb = crumb_list + (elem,)
-                if self._check_subtree(
-                    ak.Array(
-                        data.layout.content(elem),
-                        behavior=data.behavior,
-                        attrs=data.attrs,
-                    )
-                ):
-                    self._bread_list.append(crumb_list)
-                    return
-                self.multi_layered_listoffset(
-                    ak.Array(
-                        data.layout.content(elem),
-                        behavior=data.behavior,
-                        attrs=data.attrs,
-                    ),
-                    temp_crumb,
+                field = ak.Array(
+                    data.layout.content(elem),
+                    behavior=data.behavior,
+                    attrs=data.attrs,
                 )
-            return
+                if self._check_subtree(field):
+                    self._bread_list.append(temp_crumb)
+                else:
+                    self.multi_layered_listoffset(field, temp_crumb)
         elif self._check_listoffset_subtree(
             ak.Array(
                 data.layout.content,

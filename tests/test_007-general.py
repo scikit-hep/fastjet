@@ -1,6 +1,6 @@
 import awkward as ak
 import numpy as np
-import pytest  # noqa: F401
+import pytest
 
 import fastjet._pyjet
 
@@ -1412,6 +1412,122 @@ def test_record_input():
     ]
 
     assert const_idx == cluster.constituent_index().to_list()
+
+
+def _flat_collections():
+    a = ak.Array(
+        [
+            [
+                {"px": 1.2, "py": 3.2, "pz": 5.4, "E": 9.5},
+                {"px": 32.2, "py": 64.21, "pz": 543.34, "E": 600.0},
+                {"px": 32.45, "py": 63.21, "pz": 543.14, "E": 601.0},
+            ],
+            [{"px": -3.0, "py": 2.0, "pz": 1.0, "E": 8.0}],
+        ],
+        with_name="Momentum4D",
+    )
+    b = ak.Array(
+        [
+            [{"px": 40.0, "py": 2.0, "pz": 10.0, "E": 42.0}],
+            [
+                {"px": 5.0, "py": 5.0, "pz": 5.0, "E": 10.0},
+                {"px": -20.0, "py": 1.0, "pz": 3.0, "E": 25.0},
+            ],
+        ],
+        with_name="Momentum4D",
+    )
+    return a, b
+
+
+@pytest.mark.parametrize(
+    ("method", "args"),
+    [
+        ("inclusive_jets", ()),
+        ("jets", ()),
+        ("constituents", ()),
+        ("constituent_index", ()),
+        ("exclusive_jets", (1,)),
+        ("exclusive_jets_constituent_index", (1,)),
+        ("n_particles", ()),
+    ],
+)
+def test_record_of_flat_collections(method, args):
+    a, b = _flat_collections()
+    jetdef = fastjet.JetDefinition(fastjet.antikt_algorithm, 0.6)
+    cluster = fastjet.ClusterSequence(ak.zip({"a": a, "b": b}, depth_limit=1), jetdef)
+    result = getattr(cluster, method)(*args)
+
+    assert result.fields == ["a", "b"]
+    for name, collection in [("a", a), ("b", b)]:
+        alone = fastjet.ClusterSequence(collection, jetdef)
+        assert result[name].to_list() == getattr(alone, method)(*args).to_list()
+
+
+@pytest.mark.parametrize("method", ["get_parents", "has_parents", "has_child"])
+def test_record_of_flat_collections_query(method):
+    a, b = _flat_collections()
+    jetdef = fastjet.JetDefinition(fastjet.antikt_algorithm, 0.6)
+    cluster = fastjet.ClusterSequence(ak.zip({"a": a, "b": b}, depth_limit=1), jetdef)
+    alone = {
+        "a": fastjet.ClusterSequence(a, jetdef),
+        "b": fastjet.ClusterSequence(b, jetdef),
+    }
+    # one jet per event and per collection
+    query = {
+        name: ak.to_packed(seq.inclusive_jets()[:, 0]) for name, seq in alone.items()
+    }
+    result = getattr(cluster, method)(ak.zip(query, depth_limit=1))
+
+    assert result.fields == ["a", "b"]
+    for name, seq in alone.items():
+        assert result[name].to_list() == getattr(seq, method)(query[name]).to_list()
+
+
+def test_record_with_non_collection_fields():
+    a, b = _flat_collections()
+    data = ak.zip(
+        {
+            "met": ak.Array([1.0, 2.0]),
+            "a": a,
+            "weights": ak.Array([[1.0, 2.0], []]),
+            "b": b,
+        },
+        depth_limit=1,
+    )
+    jetdef = fastjet.JetDefinition(fastjet.antikt_algorithm, 0.6)
+    result = fastjet.ClusterSequence(data, jetdef).inclusive_jets()
+
+    assert result.fields == data.fields
+    for name, collection in [("a", a), ("b", b)]:
+        alone = fastjet.ClusterSequence(collection, jetdef)
+        assert result[name].to_list() == alone.inclusive_jets().to_list()
+    for name in ["met", "weights"]:
+        assert result[name].to_list() == data[name].to_list()
+
+
+def test_union_of_collections():
+    a, b = _flat_collections()
+    nested = ak.unflatten(b, ak.num(b), axis=1)
+    data = ak.concatenate([a, nested], axis=0)
+    assert data.layout.is_union
+    jetdef = fastjet.JetDefinition(fastjet.antikt_algorithm, 0.6)
+    result = fastjet.ClusterSequence(data, jetdef).inclusive_jets()
+
+    expected = [
+        jets
+        for collection in [a, nested]
+        for jets in fastjet.ClusterSequence(collection, jetdef)
+        .inclusive_jets()
+        .to_list()
+    ]
+    assert result.to_list() == expected
+
+
+def test_no_collection_in_input():
+    data = ak.zip({"weights": ak.Array([[[1.0]]])}, depth_limit=1)
+    jetdef = fastjet.JetDefinition(fastjet.antikt_algorithm, 0.6)
+    with pytest.raises(TypeError, match="No collection"):
+        fastjet.ClusterSequence(data, jetdef)
 
 
 def test_func_call__input():
