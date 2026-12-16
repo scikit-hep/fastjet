@@ -451,14 +451,14 @@ class ClusterSequence:  # The super class
             Rcutoff (float): The cutoff radius of the Cutoff measures, and the jet radius R of
                 "OriginalGeometricMeasure", which requires it. Default: no cutoff.
             nPass (int): The number of passes of "MultiPass_Axes".
-            akAxesR0 (float): The jet radius of "AntiKT_Axes" and "OnePass_AntiKT_Axes".
+            akAxesR0 (float): The jet radius of "AntiKT_Axes" and "OnePass_AntiKT_Axes", which require it.
 
         Returns:
             awkward.highlevel.Array: tau_N for each requested N.
 
         Raises:
             ValueError: For an unknown or unsupported measure_definition or axes_definition,
-                or for "OriginalGeometricMeasure" without Rcutoff.
+                for "OriginalGeometricMeasure" without Rcutoff, or for the AntiKT axes without akAxesR0.
         """
         raise AssertionError()
 
