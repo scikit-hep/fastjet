@@ -1563,7 +1563,8 @@ def test_union_of_collections():
     data = ak.concatenate([a, nested], axis=0)
     assert data.layout.is_union
     jetdef = fastjet.JetDefinition(fastjet.antikt_algorithm, 0.6)
-    result = fastjet.ClusterSequence(data, jetdef).inclusive_jets()
+    cluster = fastjet.ClusterSequence(data, jetdef)
+    result = cluster.inclusive_jets()
 
     expected = [
         jets
@@ -1574,7 +1575,6 @@ def test_union_of_collections():
     ]
     assert result.to_list() == expected
 
-    cluster = fastjet.ClusterSequence(data, jetdef)
     alone = [fastjet.ClusterSequence(c, jetdef) for c in [a, nested]]
     queries = [alone[0].inclusive_jets()[:, 0], alone[1].inclusive_jets()[:, :, 0]]
     expected = [

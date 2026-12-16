@@ -22,6 +22,10 @@ def _pack(array):
     return ak.to_packed(ak.transform(to_indexed_option, array))
 
 
+def _child_keys(layout):
+    return range(len(layout.contents)) if layout.is_union else layout.fields
+
+
 class _classgeneralevent:
     def __init__(self, data, jetdef):
         self.jetdef = jetdef
@@ -74,30 +78,18 @@ class _classgeneralevent:
     def multi_layered_listoffset_input(self, data, crumb_list):
         if data.layout.is_numpy or data.layout.is_unknown:
             return  # no particles here, e.g. a per-event scalar field
-        elif data.layout.is_union:
-            for i in range(len(data.layout.contents)):
-                temp_crumb = crumb_list + (i,)
-                content = ak.Array(
-                    data.layout.contents[i],
+        elif data.layout.is_union or data.layout.is_record:
+            for key in _child_keys(data.layout):
+                temp_crumb = crumb_list + (key,)
+                child = ak.Array(
+                    data.layout.content(key),
                     behavior=data.behavior,
                     attrs=data.attrs,
                 )
-                if self._check_subtree_input(content):
+                if self._check_subtree_input(child):
                     self._bread_list_input.append(temp_crumb)
                 else:
-                    self.multi_layered_listoffset_input(content, temp_crumb)
-        elif data.layout.is_record:
-            for elem in data.layout.fields:
-                temp_crumb = crumb_list + (elem,)
-                field = ak.Array(
-                    data.layout.content(elem),
-                    behavior=data.behavior,
-                    attrs=data.attrs,
-                )
-                if self._check_subtree_input(field):
-                    self._bread_list_input.append(temp_crumb)
-                else:
-                    self.multi_layered_listoffset_input(field, temp_crumb)
+                    self.multi_layered_listoffset_input(child, temp_crumb)
         elif self._check_record(ak.Array(data.layout.content)):
             attributes = dir(data)
             if (
@@ -133,30 +125,18 @@ class _classgeneralevent:
     def multi_layered_listoffset(self, data, crumb_list):
         if data.layout.is_numpy or data.layout.is_unknown:
             return  # no particles here, e.g. a per-event scalar field
-        elif data.layout.is_union:
-            for i in range(len(data.layout.contents)):
-                temp_crumb = crumb_list + (i,)
-                content = ak.Array(
-                    data.layout.contents[i],
+        elif data.layout.is_union or data.layout.is_record:
+            for key in _child_keys(data.layout):
+                temp_crumb = crumb_list + (key,)
+                child = ak.Array(
+                    data.layout.content(key),
                     behavior=data.behavior,
                     attrs=data.attrs,
                 )
-                if self._check_subtree(content):
+                if self._check_subtree(child):
                     self._bread_list.append(temp_crumb)
                 else:
-                    self.multi_layered_listoffset(content, temp_crumb)
-        elif data.layout.is_record:
-            for elem in data.layout.fields:
-                temp_crumb = crumb_list + (elem,)
-                field = ak.Array(
-                    data.layout.content(elem),
-                    behavior=data.behavior,
-                    attrs=data.attrs,
-                )
-                if self._check_subtree(field):
-                    self._bread_list.append(temp_crumb)
-                else:
-                    self.multi_layered_listoffset(field, temp_crumb)
+                    self.multi_layered_listoffset(child, temp_crumb)
         elif self._check_listoffset_subtree(
             ak.Array(
                 data.layout.content,
@@ -1243,13 +1223,14 @@ class _classgeneralevent:
 
         matched = []
         for particles, path in zip(self._cluster_inputs, self._bread_list_input):
-            if path not in self._bread_list:
+            try:
+                idx = self._bread_list.index(path)
+            except ValueError:
                 raise ValueError(
                     "The input does not match the clustered data: it needs the "
                     "same fields and nesting, with one particle in place of each "
                     "list of particles"
-                )
-            idx = self._bread_list.index(path)
+                ) from None
             if len(particles) != len(self._clusterable_level[idx]):
                 raise ValueError(
                     "The input needs one particle for each of the "
