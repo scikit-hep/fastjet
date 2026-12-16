@@ -1314,6 +1314,8 @@ def test_njettiness_original_geometric_measure_uses_rcutoff(layout):
     [
         ({"measure_definition": "GeometricCutoffMeasure"}, "GeometricCutoffMeasure"),
         ({"measure_definition": "NotAMeasure"}, "UnnormalizedCutoffMeasure"),
+        ({"measure_definition": "Manual_Axes"}, "unknown measure_definition"),
+        ({"axes_definition": "GeometricCutoffMeasure"}, "unknown axes_definition"),
         ({"axes_definition": "Manual_Axes"}, "user-supplied axes"),
         ({"axes_definition": "OnePass_Manual_Axes"}, "user-supplied axes"),
         ({"axes_definition": "NotAnAxes"}, "OnePass_WTA_KT_Axes"),
@@ -1321,6 +1323,8 @@ def test_njettiness_original_geometric_measure_uses_rcutoff(layout):
     ids=[
         "GeometricCutoffMeasure",
         "unknown_measure",
+        "axes_name_as_measure",
+        "measure_name_as_axes",
         "Manual_Axes",
         "OnePass_Manual_Axes",
         "unknown_axes",
