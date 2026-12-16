@@ -39,7 +39,8 @@ class _classgeneralevent:
         self.multi_layered_listoffset(self.data, ())
         if not self._clusterable_level:
             raise TypeError(
-                "No collection with px, py, pz and E fields was found in the input"
+                "No list of particles with px, py, pz and E fields, none of them "
+                "missing, was found in the input"
             )
         for i in range(len(self._clusterable_level)):
             self._clusterable_level[i] = ak.Array(

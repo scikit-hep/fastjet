@@ -1574,11 +1574,32 @@ def test_union_of_collections():
     ]
     assert result.to_list() == expected
 
+    cluster = fastjet.ClusterSequence(data, jetdef)
+    alone = [fastjet.ClusterSequence(c, jetdef) for c in [a, nested]]
+    queries = [alone[0].inclusive_jets()[:, 0], alone[1].inclusive_jets()[:, :, 0]]
+    expected = [
+        x for seq, q in zip(alone, queries) for x in seq.has_parents(q).to_list()
+    ]
+    assert cluster.has_parents(ak.concatenate(queries)).to_list() == expected
 
-def test_no_collection_in_input():
-    data = ak.zip({"weights": ak.Array([[[1.0]]])}, depth_limit=1)
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        ak.zip({"weights": ak.Array([[[1.0]]])}, depth_limit=1),
+        ak.mask(
+            ak.Array(
+                [[[{"px": 1.0, "py": 2.0, "pz": 1.0, "E": 9.0}]]],
+                with_name="Momentum4D",
+            ),
+            ak.Array([[[True]]]),
+        ),
+    ],
+    ids=["no-particles", "missing-particles"],
+)
+def test_no_collection_in_input(data):
     jetdef = fastjet.JetDefinition(fastjet.antikt_algorithm, 0.6)
-    with pytest.raises(TypeError, match="No collection"):
+    with pytest.raises(TypeError, match="none of them missing"):
         fastjet.ClusterSequence(data, jetdef)
 
 
