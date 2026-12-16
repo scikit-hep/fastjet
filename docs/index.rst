@@ -4,6 +4,7 @@
 
    Awkward
    particle
+   contrib
 
 .. toctree::
    :caption: References
