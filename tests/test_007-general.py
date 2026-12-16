@@ -1463,24 +1463,76 @@ def test_record_of_flat_collections(method, args):
         assert result[name].to_list() == getattr(alone, method)(*args).to_list()
 
 
+@pytest.mark.parametrize("index", [slice(None), [1, 0]], ids=["plain", "reordered"])
 @pytest.mark.parametrize("method", ["get_parents", "has_parents", "has_child"])
-def test_record_of_flat_collections_query(method):
+def test_record_of_flat_collections_query(method, index):
     a, b = _flat_collections()
+    data = ak.zip({"a": a, "b": b}, depth_limit=1)[index]
     jetdef = fastjet.JetDefinition(fastjet.antikt_algorithm, 0.6)
-    cluster = fastjet.ClusterSequence(ak.zip({"a": a, "b": b}, depth_limit=1), jetdef)
+    cluster = fastjet.ClusterSequence(data, jetdef)
     alone = {
-        "a": fastjet.ClusterSequence(a, jetdef),
-        "b": fastjet.ClusterSequence(b, jetdef),
+        name: fastjet.ClusterSequence(ak.to_packed(data[name]), jetdef)
+        for name in data.fields
     }
-    # one jet per event and per collection
-    query = {
-        name: ak.to_packed(seq.inclusive_jets()[:, 0]) for name, seq in alone.items()
-    }
+    # one jet per event and per collection, still carrying the index of the slice
+    query = {name: seq.inclusive_jets()[:, 0] for name, seq in alone.items()}
     result = getattr(cluster, method)(ak.zip(query, depth_limit=1))
 
     assert result.fields == ["a", "b"]
     for name, seq in alone.items():
-        assert result[name].to_list() == getattr(seq, method)(query[name]).to_list()
+        expected = getattr(seq, method)(ak.to_packed(query[name]))
+        assert result[name].to_list() == expected.to_list()
+
+
+@pytest.mark.parametrize(
+    "rearrange",
+    [
+        lambda x: x[1:],
+        lambda x: x[[2, 0, 1]],
+        lambda x: x[[True, False, True]],
+        lambda x: ak.mask(x, [True, False, True]),
+    ],
+    ids=["sliced", "reordered", "filtered", "masked"],
+)
+@pytest.mark.parametrize("method", ["get_parents", "has_parents"])
+def test_query_of_rearranged_general_event(method, rearrange):
+    def p(px):
+        return {"px": px, "py": 2.0, "pz": 1.0, "E": 100.0}
+
+    data = rearrange(
+        ak.Array(
+            [
+                [[p(1.0), p(1.1)], [p(-3.0)]],
+                [[p(5.0), p(5.2)]],
+                [[p(7.0)], [p(-8.0), p(-8.1)]],
+            ],
+            with_name="Momentum4D",
+        )
+    )
+    jetdef = fastjet.JetDefinition(fastjet.antikt_algorithm, 0.6)
+    cluster = fastjet.ClusterSequence(data, jetdef)
+    # the same values with nothing left over from the slicing
+    fresh = fastjet.ClusterSequence(
+        ak.Array(data.to_list(), with_name="Momentum4D"), jetdef
+    )
+    jets = fresh.inclusive_jets().to_list()
+    result = getattr(cluster, method)(cluster.inclusive_jets()[..., 0])
+
+    expected = getattr(fresh, method)(ak.to_packed(fresh.inclusive_jets()[..., 0]))
+    assert result.to_list() == expected.to_list()
+    assert cluster.inclusive_jets().to_list() == jets
+
+
+def test_query_not_matching_the_data():
+    a, b = _flat_collections()
+    jetdef = fastjet.JetDefinition(fastjet.antikt_algorithm, 0.6)
+    cluster = fastjet.ClusterSequence(ak.zip({"a": a, "b": b}, depth_limit=1), jetdef)
+    jet = fastjet.ClusterSequence(a, jetdef).inclusive_jets()[:, 0]
+
+    with pytest.raises(ValueError, match="does not match"):
+        cluster.has_parents(ak.zip({"a": jet, "c": jet}, depth_limit=1))
+    with pytest.raises(ValueError, match="one particle for each"):
+        cluster.has_parents(ak.zip({"a": jet[:1], "b": jet[:1]}, depth_limit=1))
 
 
 def test_record_with_non_collection_fields():

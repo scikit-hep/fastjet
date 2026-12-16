@@ -8,9 +8,27 @@ import fastjet._ext
 _default_taus_njettiness = [1, 2, 3, 4]
 
 
+def _pack(array):
+    """
+    Make the layout of an array follow from its values alone: no indexed arrays
+    and no content that is sliced off or masked out.
+    """
+
+    def to_indexed_option(layout, continuation, **kwargs):
+        # to_packed drops the content of missing values only for this kind of option
+        if layout.is_option:
+            return continuation().to_IndexedOptionArray64()
+
+    return ak.to_packed(ak.transform(to_indexed_option, array))
+
+
 class _classgeneralevent:
     def __init__(self, data, jetdef):
         self.jetdef = jetdef
+        self._packed = False
+        self._cluster(data)
+
+    def _cluster(self, data):
         self.data = data
         self._mod_data = data
         self._bread_list = []
@@ -37,7 +55,7 @@ class _classgeneralevent:
             starts = self.correct_byteorder(starts)
             stops = self.correct_byteorder(stops)
             self._results.append(
-                fastjet._ext.interfacemulti(px, py, pz, E, starts, stops, jetdef)
+                fastjet._ext.interfacemulti(px, py, pz, E, starts, stops, self.jetdef)
             )
 
     def _check_listoffset_subtree(self, data):
@@ -1202,29 +1220,48 @@ class _classgeneralevent:
         )
         return res
 
-    def get_parents(self, data_inp):
+    def _match_query(self, data_inp):
+        """
+        Find the collections of particles in ``data_inp`` and, for each, the
+        clustered collection at the same place in the data.
+        """
+        # Query and data are matched layout by layout, so both are packed. The data
+        # is only packed here, as that loads lazy fields and means clustering again.
+        if not self._packed:
+            self._cluster(_pack(self.data))
+            self._packed = True
+        data_inp = _pack(data_inp)
         self._cluster_inputs = []
         self._bread_list_input = []
         self._input_mapping = []
-        self._out = []
         self._mod_data_input = data_inp
         self._input_flag = 1
         self.multi_layered_listoffset_input(data_inp, ())
         if len(self._cluster_inputs) == 0:
             raise TypeError("The Awkward Array is not valid")
-        for i in range(len(self._cluster_inputs)):
-            px = self._cluster_inputs[i].px
-            py = self._cluster_inputs[i].py
-            pz = self._cluster_inputs[i].pz
-            E = self._cluster_inputs[i].E
-            idx = -1
-            for j in range(len(self._bread_list)):
-                if self._bread_list[j] == self._bread_list_input[i]:
-                    idx = j
-                    self._input_mapping.append(j)
-            if idx == -1:
-                continue
-            assert len(self._cluster_inputs[i]) == len(self._clusterable_level[idx])
+
+        matched = []
+        for particles, path in zip(self._cluster_inputs, self._bread_list_input):
+            if path not in self._bread_list:
+                raise ValueError(
+                    "The input does not match the clustered data: it needs the "
+                    "same fields and nesting, with one particle in place of each "
+                    "list of particles"
+                )
+            idx = self._bread_list.index(path)
+            if len(particles) != len(self._clusterable_level[idx]):
+                raise ValueError(
+                    "The input needs one particle for each of the "
+                    f"{len(self._clusterable_level[idx])} clustered lists of "
+                    f"particles, but has {len(particles)}"
+                )
+            self._input_mapping.append(idx)
+            matched.append((idx, particles.px, particles.py, particles.pz, particles.E))
+        return matched
+
+    def get_parents(self, data_inp):
+        self._out = []
+        for idx, px, py, pz, E in self._match_query(data_inp):
             np_results = self._results[idx].to_numpy_get_parents(px, py, pz, E)
             self._out.append(
                 ak.Array(
@@ -1254,28 +1291,8 @@ class _classgeneralevent:
         return res
 
     def exclusive_subdmerge(self, data_inp, nsub):
-        self._cluster_inputs = []
-        self._bread_list_input = []
-        self._input_mapping = []
         self._out = []
-        self._mod_data_input = data_inp
-        self._input_flag = 1
-        self.multi_layered_listoffset_input(data_inp, ())
-        if len(self._cluster_inputs) == 0:
-            raise TypeError("The Awkward Array is not valid")
-        for i in range(len(self._cluster_inputs)):
-            px = self._cluster_inputs[i].px
-            py = self._cluster_inputs[i].py
-            pz = self._cluster_inputs[i].pz
-            E = self._cluster_inputs[i].E
-            idx = -1
-            for j in range(len(self._bread_list)):
-                if self._bread_list[j] == self._bread_list_input[i]:
-                    idx = j
-                    self._input_mapping.append(j)
-            if idx == -1:
-                continue
-            assert len(self._cluster_inputs[i]) == len(self._clusterable_level[idx])
+        for idx, px, py, pz, E in self._match_query(data_inp):
             np_results = self._results[idx].to_numpy_exclusive_subdmerge(
                 px, py, pz, E, nsub
             )
@@ -1295,27 +1312,8 @@ class _classgeneralevent:
         return res
 
     def exclusive_subjets(self, data_inp, dcut, nsub):
-        self._cluster_inputs = []
-        self._bread_list_input = []
-        self._input_mapping = []
         self._out = []
-        self._mod_data_input = data_inp
-        self._input_flag = 1
-        self.multi_layered_listoffset_input(data_inp, ())
-        if len(self._cluster_inputs) == 0:
-            raise TypeError("The Awkward Array is not valid")
-        for i in range(len(self._cluster_inputs)):
-            px = self._cluster_inputs[i].px
-            py = self._cluster_inputs[i].py
-            pz = self._cluster_inputs[i].pz
-            E = self._cluster_inputs[i].E
-            for j in range(len(self._bread_list)):
-                if self._bread_list[j] == self._bread_list_input[i]:
-                    idx = j
-                    self._input_mapping.append(j)
-            if idx == -1:
-                continue
-            assert len(self._cluster_inputs[i]) == len(self._clusterable_level[idx])
+        for idx, px, py, pz, E in self._match_query(data_inp):
             of = 0
             np_results = 0
             if nsub == 0:
@@ -1360,27 +1358,8 @@ class _classgeneralevent:
         return res
 
     def exclusive_subjets_up_to(self, data_inp, nsub):
-        self._cluster_inputs = []
-        self._bread_list_input = []
-        self._input_mapping = []
         self._out = []
-        self._mod_data_input = data_inp
-        self._input_flag = 1
-        self.multi_layered_listoffset_input(data_inp, ())
-        if len(self._cluster_inputs) == 0:
-            raise TypeError("The Awkward Array is not valid")
-        for i in range(len(self._cluster_inputs)):
-            px = self._cluster_inputs[i].px
-            py = self._cluster_inputs[i].py
-            pz = self._cluster_inputs[i].pz
-            E = self._cluster_inputs[i].E
-            for j in range(len(self._bread_list)):
-                if self._bread_list[j] == self._bread_list_input[i]:
-                    idx = j
-                    self._input_mapping.append(j)
-            if idx == -1:
-                continue
-            assert len(self._cluster_inputs[i]) == len(self._clusterable_level[idx])
+        for idx, px, py, pz, E in self._match_query(data_inp):
             np_results = self._results[idx].to_numpy_exclusive_subjets_up_to(
                 px, py, pz, E, nsub
             )
@@ -1412,27 +1391,8 @@ class _classgeneralevent:
         return res
 
     def exclusive_subdmerge_max(self, data_inp, nsub):
-        self._cluster_inputs = []
-        self._bread_list_input = []
-        self._input_mapping = []
         self._out = []
-        self._mod_data_input = data_inp
-        self._input_flag = 1
-        self.multi_layered_listoffset_input(data_inp, ())
-        if len(self._cluster_inputs) == 0:
-            raise TypeError("The Awkward Array is not valid")
-        for i in range(len(self._cluster_inputs)):
-            px = self._cluster_inputs[i].px
-            py = self._cluster_inputs[i].py
-            pz = self._cluster_inputs[i].pz
-            E = self._cluster_inputs[i].E
-            for j in range(len(self._bread_list)):
-                if self._bread_list[j] == self._bread_list_input[i]:
-                    idx = j
-                    self._input_mapping.append(j)
-            if idx == -1:
-                continue
-            assert len(self._cluster_inputs[i]) == len(self._clusterable_level[idx])
+        for idx, px, py, pz, E in self._match_query(data_inp):
             np_results = self._results[idx].to_numpy_exclusive_subdmerge_max(
                 px, py, pz, E, nsub
             )
@@ -1451,27 +1411,8 @@ class _classgeneralevent:
         return res
 
     def n_exclusive_subjets(self, data_inp, dcut):
-        self._cluster_inputs = []
-        self._bread_list_input = []
-        self._input_mapping = []
         self._out = []
-        self._mod_data_input = data_inp
-        self._input_flag = 1
-        self.multi_layered_listoffset_input(data_inp, ())
-        if len(self._cluster_inputs) == 0:
-            raise TypeError("The Awkward Array is not valid")
-        for i in range(len(self._cluster_inputs)):
-            px = self._cluster_inputs[i].px
-            py = self._cluster_inputs[i].py
-            pz = self._cluster_inputs[i].pz
-            E = self._cluster_inputs[i].E
-            for j in range(len(self._bread_list)):
-                if self._bread_list[j] == self._bread_list_input[i]:
-                    idx = j
-                    self._input_mapping.append(j)
-            if idx == -1:
-                continue
-            assert len(self._cluster_inputs[i]) == len(self._clusterable_level[idx])
+        for idx, px, py, pz, E in self._match_query(data_inp):
             np_results = self._results[idx].to_numpy_n_exclusive_subjets(
                 px, py, pz, E, dcut
             )
@@ -1490,27 +1431,8 @@ class _classgeneralevent:
         return res
 
     def has_parents(self, data_inp):
-        self._cluster_inputs = []
-        self._bread_list_input = []
-        self._input_mapping = []
         self._out = []
-        self._mod_data_input = data_inp
-        self._input_flag = 1
-        self.multi_layered_listoffset_input(data_inp, ())
-        if len(self._cluster_inputs) == 0:
-            raise TypeError("The Awkward Array is not valid")
-        for i in range(len(self._cluster_inputs)):
-            px = self._cluster_inputs[i].px
-            py = self._cluster_inputs[i].py
-            pz = self._cluster_inputs[i].pz
-            E = self._cluster_inputs[i].E
-            for j in range(len(self._bread_list)):
-                if self._bread_list[j] == self._bread_list_input[i]:
-                    idx = j
-                    self._input_mapping.append(j)
-            if idx == -1:
-                continue
-            assert len(self._cluster_inputs[i]) == len(self._clusterable_level[idx])
+        for idx, px, py, pz, E in self._match_query(data_inp):
             np_results = self._results[idx].to_numpy_has_parents(px, py, pz, E)
             self._out.append(
                 ak.Array(
@@ -1527,27 +1449,8 @@ class _classgeneralevent:
         return res
 
     def has_child(self, data_inp):
-        self._cluster_inputs = []
-        self._bread_list_input = []
-        self._input_mapping = []
         self._out = []
-        self._mod_data_input = data_inp
-        self._input_flag = 1
-        self.multi_layered_listoffset_input(data_inp, ())
-        if len(self._cluster_inputs) == 0:
-            raise TypeError("The Awkward Array is not valid")
-        for i in range(len(self._cluster_inputs)):
-            px = self._cluster_inputs[i].px
-            py = self._cluster_inputs[i].py
-            pz = self._cluster_inputs[i].pz
-            E = self._cluster_inputs[i].E
-            for j in range(len(self._bread_list)):
-                if self._bread_list[j] == self._bread_list_input[i]:
-                    idx = j
-                    self._input_mapping.append(j)
-            if idx == -1:
-                continue
-            assert len(self._cluster_inputs[i]) == len(self._clusterable_level[idx])
+        for idx, px, py, pz, E in self._match_query(data_inp):
             np_results = self._results[idx].to_numpy_has_child(px, py, pz, E)
             self._out.append(
                 ak.Array(
@@ -1564,27 +1467,8 @@ class _classgeneralevent:
         return res
 
     def jet_scale_for_algorithm(self, data_inp):
-        self._cluster_inputs = []
-        self._bread_list_input = []
-        self._input_mapping = []
         self._out = []
-        self._mod_data_input = data_inp
-        self._input_flag = 1
-        self.multi_layered_listoffset_input(data_inp, ())
-        if len(self._cluster_inputs) == 0:
-            raise TypeError("The Awkward Array is not valid")
-        for i in range(len(self._cluster_inputs)):
-            px = self._cluster_inputs[i].px
-            py = self._cluster_inputs[i].py
-            pz = self._cluster_inputs[i].pz
-            E = self._cluster_inputs[i].E
-            for j in range(len(self._bread_list)):
-                if self._bread_list[j] == self._bread_list_input[i]:
-                    idx = j
-                    self._input_mapping.append(j)
-            if idx == -1:
-                continue
-            assert len(self._cluster_inputs[i]) == len(self._clusterable_level[idx])
+        for idx, px, py, pz, E in self._match_query(data_inp):
             np_results = self._results[idx].to_numpy_jet_scale_for_algorithm(
                 px, py, pz, E
             )
@@ -1603,27 +1487,8 @@ class _classgeneralevent:
         return res
 
     def get_child(self, data_inp):
-        self._cluster_inputs = []
-        self._bread_list_input = []
-        self._input_mapping = []
         self._out = []
-        self._mod_data_input = data_inp
-        self._input_flag = 1
-        self.multi_layered_listoffset_input(data_inp, ())
-        if len(self._cluster_inputs) == 0:
-            raise TypeError("The Awkward Array is not valid")
-        for i in range(len(self._cluster_inputs)):
-            px = self._cluster_inputs[i].px
-            py = self._cluster_inputs[i].py
-            pz = self._cluster_inputs[i].pz
-            E = self._cluster_inputs[i].E
-            for j in range(len(self._bread_list)):
-                if self._bread_list[j] == self._bread_list_input[i]:
-                    idx = j
-                    self._input_mapping.append(j)
-            if idx == -1:
-                continue
-            assert len(self._cluster_inputs[i]) == len(self._clusterable_level[idx])
+        for idx, px, py, pz, E in self._match_query(data_inp):
             np_results = self._results[idx].to_numpy_get_child(px, py, pz, E)
             self._out.append(
                 ak.Array(
