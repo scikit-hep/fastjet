@@ -184,6 +184,23 @@ def test_softdrop_keeps_constituent_records():
     assert ak.num(n2, axis=1).tolist() == ak.num(jets, axis=1).tolist()
 
 
+def test_softdrop_tagging_mode():
+    jets = ak.flatten(_jets(), axis=1)
+    groomer = contrib.SoftDrop(beta=0.0, symmetry_cut=0.3, R0=0.8)
+    groomed = groomer(jets)
+    tagged = contrib.SoftDrop(0.0, 0.3, R0=0.8, mode="tagging")(jets)
+    # tagging fails exactly the jets that grooming reduced to one constituent
+    failed = groomed.delta_R == -1
+    assert 0 < ak.sum(failed) < len(jets)
+    for x in ("px", "py", "pz", "E", "delta_R", "symmetry", "mu"):
+        assert ak.all(np.isnan(tagged[x][failed]))
+        assert ak.all(tagged[x][~failed] == groomed[x][~failed])
+    assert ak.all(ak.num(tagged.constituents[failed]) == 0)
+    assert (
+        tagged.constituents[~failed].tolist() == groomed.constituents[~failed].tolist()
+    )
+
+
 # --- input layouts -----------------------------------------------------------
 
 
@@ -230,6 +247,10 @@ def test_layouts():
         assert np.isnan(groomed[x][0][0])
     assert np.isnan(ak.with_name(groomed, "Momentum4D").mass[0][0])
     assert len(groomed.constituents[0][0]) == 0
+    # fjcontrib's empty result for a zero-pt jet: zeros when grooming, NaN when tagging
+    beam = ak.Array([[{"px": 0.0, "py": 0.0, "pz": z, "E": z} for z in (1.0, 2.0)]])
+    assert contrib.SoftDrop(0.0, 0.1)(beam).E[0] == 0.0
+    assert np.isnan(contrib.SoftDrop(0.0, 0.1, mode="tagging")(beam).E[0])
 
 
 def test_vector_coordinates():
@@ -297,6 +318,8 @@ def test_errors():
         contrib.EnergyCorrelatorN2(1.0, measure="pt")
     with pytest.raises(ValueError, match="recursion_choice"):
         contrib.SoftDrop(0.0, 0.1, recursion_choice="larger")
+    with pytest.raises(ValueError, match="mode"):
+        contrib.SoftDrop(0.0, 0.1, mode="tag")
     with pytest.raises(ValueError, match="strategy"):
         contrib.EnergyCorrelatorN2(1.0, strategy="fast")
     with pytest.raises(ValueError, match="measure_type"):
@@ -349,15 +372,15 @@ def test_jet_collections_are_refused():
             n2(collection)
         with pytest.raises(TypeError, match="collection of jets"):
             n2(collection[0])
-    dak = pytest.importorskip("dask_awkward")
-    with pytest.raises(TypeError, match="collection of jets"):
-        n2(dak.from_awkward(refused[0], npartitions=2))
     # constituents named after their jets are still constituents
     fields = {x: jets[x] for x in ("px", "py", "pz", "E")}
     pfcands = ak.zip(
         fields, with_name="PFCand", parameters={"collection_name": "JetPFCands"}
     )
     assert _close(n2(pfcands), n2(jets))
+    dak = pytest.importorskip("dask_awkward")
+    with pytest.raises(TypeError, match="collection of jets"):
+        n2(dak.from_awkward(refused[0], npartitions=2))
 
 
 def test_threads():

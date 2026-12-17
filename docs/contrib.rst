@@ -20,7 +20,7 @@ arguments come in the same order, so the
 that are enums in C++ are keyword-only strings named after the enum value:
 ``measure_type`` of the default N-subjettiness measures, ``measure`` and ``strategy``
 of the energy correlators, and SoftDrop's ``symmetry_measure`` and
-``recursion_choice``. SoftDrop's ``mu_cut`` is keyword-only too. For example, C++
+``recursion_choice``. SoftDrop's ``mu_cut`` and ``mode`` are keyword-only too. For example, C++
 ``EnergyCorrelatorC2(1.0, EnergyCorrelator::E_theta)`` is
 ``EnergyCorrelatorC2(1.0, measure="E_theta")`` here.
 
@@ -64,7 +64,9 @@ dimensions, such as events, and any missing jets are kept in the result:
   ``px``, ``py``, ``pz``, ``E``, the ``delta_R``, ``symmetry`` and ``mu`` of the
   branching that passed (-1 when only one constituent is left, as in C++), and the
   kept ``constituents``. A jet without constituents gives NaN in every number
-  field (so a NaN mass) and no constituents.
+  field (so a NaN mass) and no constituents. With ``mode="tagging"`` (C++
+  ``set_tagging_mode()``), a jet in which no branching passes fails and gives the
+  same NaN result; the default ``mode="grooming"`` keeps its last constituent.
 
 A flat array of constituents is treated as a single jet and gives a single result.
 

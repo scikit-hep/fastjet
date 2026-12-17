@@ -316,7 +316,7 @@ py::tuple softdrop(const array_d &px, const array_d &py, const array_d &pz,
                    const array_d &E, const array_i64 &offsets, double beta,
                    double symmetry_cut, const std::string &symmetry_measure,
                    double R0, double mu_cut,
-                   const std::string &recursion_choice) {
+                   const std::string &recursion_choice, bool tagging) {
   const JetBatch jets(px, py, pz, E, offsets);
   const auto measure = to_symmetry_measure(symmetry_measure);
   fjc::SoftDrop sd(beta, symmetry_cut, measure, R0, mu_cut,
@@ -328,6 +328,7 @@ py::tuple softdrop(const array_d &px, const array_d &py, const array_d &pz,
   // reclustering off: Recluster skips only C/A, so e+e- jets would be
   // clustered twice.
   sd.set_reclustering(false);
+  sd.set_tagging_mode(tagging);
   const bool ee = measure == fjc::RecursiveSymmetryCutBase::theta_E ||
                   measure == fjc::RecursiveSymmetryCutBase::cos_theta_E;
   const fj::JetDefinition jet_def =
@@ -360,6 +361,11 @@ py::tuple softdrop(const array_d &px, const array_d &py, const array_d &pz,
       // the groomed jet refers to `cs`: read it before `cs` goes away
       const fj::ClusterSequence cs(constituents, jet_def);
       const fj::PseudoJet groomed = sd(cs.exclusive_jets(1).front());
+      // a jet the tagger rejects comes back as an empty PseudoJet; grooming
+      // also returns one for a zero-pt jet, which stays a zero four-momentum
+      if (tagging && groomed == 0) {
+        continue;
+      }
       gpx[j] = groomed.px();
       gpy[j] = groomed.py();
       gpz[j] = groomed.pz();
@@ -402,7 +408,7 @@ void register_contrib(py::module_ &m) {
         "fastjet.contrib.EnergyCorrelator*.");
   m.def("contrib_softdrop", &softdrop, "px"_a, "py"_a, "pz"_a, "E"_a,
         "offsets"_a, "beta"_a, "symmetry_cut"_a, "symmetry_measure"_a, "R0"_a,
-        "mu_cut"_a, "recursion_choice"_a,
+        "mu_cut"_a, "recursion_choice"_a, "tagging"_a,
         "SoftDrop-groomed four-momentum, structure and kept constituents "
         "of each jet; backs fastjet.contrib.SoftDrop.");
 }

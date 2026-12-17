@@ -810,14 +810,20 @@ class SoftDrop(_Callable, _Spec):
         mu_cut: optional mass-drop condition (infinite: none).
         recursion_choice: branch to follow: ``"larger_pt"`` (default),
             ``"larger_mt"``, ``"larger_m"`` or ``"larger_E"``.
+        mode: ``"grooming"`` (default): a jet with no branching that passes
+            keeps its last single constituent; ``"tagging"``: such a jet fails.
+
+    C++'s subtractor and reclustering options are not available: each jet is
+    clustered here with Cambridge/Aachen (e+e- generalized kt for the
+    energy-based symmetry measures) before SoftDrop runs.
 
     Returns one record per jet with the groomed four-momentum (``px``, ``py``,
     ``pz``, ``E``, named ``Momentum4D``), ``delta_R`` (R_g) and ``symmetry``
     (z_g) of the branching that passed, its ``mu``, and the surviving
     ``constituents`` as records of the input, with all their fields. Like in
     C++, ``delta_R``, ``symmetry`` and ``mu`` are -1 when the groomed jet has a
-    single constituent. An empty jet gives NaN in every number field (so a NaN
-    mass) and no constituents.
+    single constituent. An empty jet, or a jet that fails in tagging mode,
+    gives NaN in every number field (so a NaN mass) and no constituents.
     """
 
     beta: float
@@ -832,6 +838,9 @@ class SoftDrop(_Callable, _Spec):
     recursion_choice: str = dataclasses.field(
         default="larger_pt",
         metadata={"choices": ("larger_pt", "larger_mt", "larger_m", "larger_E")},
+    )
+    mode: str = dataclasses.field(
+        default="grooming", metadata={"choices": ("grooming", "tagging")}
     )
 
     def _per_jets(self, jets: _Jets) -> ak.contents.Content:
@@ -849,6 +858,7 @@ class SoftDrop(_Callable, _Spec):
                 self.R0,
                 self.mu_cut,
                 self.recursion_choice,
+                self.mode == "tagging",
             )
             fields = dict(zip(names, values))
         fields["constituents"] = jets.array[ak.unflatten(kept, counts)]
