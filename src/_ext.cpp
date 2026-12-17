@@ -6,12 +6,22 @@
 #include <cstdlib>
 #include <iostream>
 #include <limits>
+#include <map>
 #include <unordered_map>
 #include <vector>
 
+// pybind11 compiles this module with -fvisibility=hidden, but the FastJet
+// libraries use default visibility. Types whose virtuals are all inline
+// (fastjet::Error, SoftDrop's structure) then get a hidden type_info here that
+// macOS never matches to the libraries' copy, so catch and dynamic_cast fail.
+// Every source file of this module must include FastJet headers this way.
+#if defined(__GNUC__)
+#pragma GCC visibility push(default)
+#endif
 #include <fastjet/AreaDefinition.hh>
 #include <fastjet/ClusterSequence.hh>
 #include <fastjet/ClusterSequenceArea.hh>
+#include <fastjet/Error.hh>
 #include <fastjet/GhostedAreaSpec.hh>
 #include <fastjet/JetDefinition.hh>
 #include <fastjet/PseudoJet.hh>
@@ -19,48 +29,22 @@
 #include <fastjet/contrib/LundGenerator.hh>
 #include <fastjet/contrib/Njettiness.hh>
 #include <fastjet/contrib/SoftDrop.hh>
+#if defined(__GNUC__)
+#pragma GCC visibility pop
+#endif
 
-#include <nanobind/nanobind.h>
-#include <nanobind/ndarray.h>
-#include <nanobind/stl/shared_ptr.h>
-#include <nanobind/stl/string.h>
-#include <nanobind/stl/tuple.h>
-#include <nanobind/stl/vector.h>
+#include <pybind11/numpy.h>
+#include <pybind11/operators.h>
+#include <pybind11/pybind11.h>
+#include <pybind11/stl.h>
 
 namespace fj = fastjet;
-namespace nb = nanobind;
-using namespace nb::literals;
+namespace py = pybind11;
+using namespace pybind11::literals;
 
-template <typename T>
-using in_array = nb::ndarray<const T, nb::c_contig, nb::device::cpu>;
-template <typename T> using out_array = nb::ndarray<nb::numpy, T>;
-
-// nanobind's ndarray caster takes only buffer/DLPack objects of the exact
-// dtype; callers also pass lists, awkward arrays, other dtypes and byte orders,
-// which numpy converts.
-template <typename T> in_array<T> forcecast(nb::handle obj) {
-  auto np = nb::module_::import_("numpy");
-  return nb::cast<in_array<T>>(np.attr("ascontiguousarray")(
-      obj, std::is_same_v<T, int> ? "int32" : "float64"));
-}
-
-// Uninitialized numpy array owning a new[] buffer.
-template <typename T> out_array<T> empty_array(size_t rows, size_t cols = 0) {
-  size_t n = cols ? rows * cols : rows;
-  T *data = new T[n];
-  nb::capsule owner(data,
-                    [](void *p) noexcept { delete[] static_cast<T *>(p); });
-  if (cols)
-    return out_array<T>(data, {rows, cols}, owner);
-  return out_array<T>(data, {rows}, owner);
-}
-
-template <typename T>
-out_array<T> to_array(const std::vector<T> &v, size_t cols = 0) {
-  auto a = empty_array<T>(cols ? v.size() / cols : v.size(), cols);
-  std::copy(v.begin(), v.end(), a.data());
-  return a;
-}
+// clang-format only parses the binding lambdas when their parameter types have no '|'.
+using array_d = py::array_t<double, py::array::c_style | py::array::forcecast>;
+using array_i = py::array_t<int, py::array::c_style | py::array::forcecast>;
 
 // adapted from
 // https://github.com/cms-svj/SVJProduction/blob/Run3/interface/NjettinessHelper.h
@@ -68,10 +52,9 @@ namespace njettiness {
 enum MeasureDefinition_t {
   NormalizedMeasure = 0,     // (beta,R0)
   UnnormalizedMeasure,       // (beta)
-  OriginalGeometricMeasure,  // (beta)
+  OriginalGeometricMeasure,  // (Rcutoff)
   NormalizedCutoffMeasure,   // (beta,R0,Rcutoff)
   UnnormalizedCutoffMeasure, // (beta,Rcutoff)
-  GeometricCutoffMeasure,    // (beta,Rcutoff)
   N_MEASURE_DEFINITIONS
 };
 enum AxesDefinition_t {
@@ -80,38 +63,66 @@ enum AxesDefinition_t {
   AntiKT_Axes, // (axAxesR0)
   WTA_KT_Axes,
   WTA_CA_Axes,
-  Manual_Axes,
   OnePass_KT_Axes,
   OnePass_CA_Axes,
   OnePass_AntiKT_Axes, // (axAxesR0)
   OnePass_WTA_KT_Axes,
   OnePass_WTA_CA_Axes,
-  OnePass_Manual_Axes,
   MultiPass_Axes,
   N_AXES_DEFINITIONS
 };
-const std::unordered_map<std::string, MeasureDefinition_t>
-    measure_def_names_to_enum = {
-        {"NormalizedMeasure", NormalizedMeasure},
-        {"UnnormalizedMeasure", UnnormalizedMeasure},
-        {"OriginalGeometricMeasure", OriginalGeometricMeasure},
-        {"NormalizedCutoffMeasure", NormalizedCutoffMeasure},
-        {"UnnormalizedCutoffMeasure", UnnormalizedCutoffMeasure},
-        {"GeometricCutoffMeasure", GeometricCutoffMeasure}};
-const std::unordered_map<std::string, AxesDefinition_t> axis_def_names_to_enum =
-    {{"KT_Axes", KT_Axes},
-     {"CA_Axes", CA_Axes},
-     {"AntiKT_Axes", AntiKT_Axes},
-     {"WTA_KT_Axes", WTA_KT_Axes},
-     {"WTA_CA_Axes", WTA_CA_Axes},
-     {"Manual_Axes", Manual_Axes},
-     {"OnePass_KT_Axes", OnePass_KT_Axes},
-     {"OnePass_CA_Axes", OnePass_CA_Axes},
-     {"OnePass_AntiKT_Axes", OnePass_AntiKT_Axes},
-     {"OnePass_WTA_KT_Axes", OnePass_WTA_KT_Axes},
-     {"OnePass_WTA_CA_Axes", OnePass_WTA_CA_Axes},
-     {"OnePass_Manual_Axes", OnePass_Manual_Axes},
-     {"MultiPass_Axes", MultiPass_Axes}};
+// std::map so the valid names come out sorted in from_name's error message.
+const std::map<std::string, MeasureDefinition_t> measure_def_names_to_enum = {
+    {"NormalizedMeasure", NormalizedMeasure},
+    {"UnnormalizedMeasure", UnnormalizedMeasure},
+    {"OriginalGeometricMeasure", OriginalGeometricMeasure},
+    {"NormalizedCutoffMeasure", NormalizedCutoffMeasure},
+    {"UnnormalizedCutoffMeasure", UnnormalizedCutoffMeasure}};
+const std::map<std::string, AxesDefinition_t> axis_def_names_to_enum = {
+    {"KT_Axes", KT_Axes},
+    {"CA_Axes", CA_Axes},
+    {"AntiKT_Axes", AntiKT_Axes},
+    {"WTA_KT_Axes", WTA_KT_Axes},
+    {"WTA_CA_Axes", WTA_CA_Axes},
+    {"OnePass_KT_Axes", OnePass_KT_Axes},
+    {"OnePass_CA_Axes", OnePass_CA_Axes},
+    {"OnePass_AntiKT_Axes", OnePass_AntiKT_Axes},
+    {"OnePass_WTA_KT_Axes", OnePass_WTA_KT_Axes},
+    {"OnePass_WTA_CA_Axes", OnePass_WTA_CA_Axes},
+    {"MultiPass_Axes", MultiPass_Axes}};
+// Names Nsubjettiness defines but njettiness cannot honour, with the reason.
+const std::map<std::string, std::string> unsupported_measures = {
+    {"GeometricCutoffMeasure",
+     "GeometricCutoffMeasure is no longer part of Nsubjettiness; "
+     "OriginalGeometricMeasure (with its radius given as Rcutoff) is the "
+     "current geometric measure"}};
+const std::map<std::string, std::string> unsupported_axes = {
+    {"Manual_Axes",
+     "Manual_Axes needs user-supplied axes, which njettiness does not accept"},
+    {"OnePass_Manual_Axes", "OnePass_Manual_Axes needs user-supplied axes, "
+                            "which njettiness does not accept"}};
+
+// Look up a measure or axes definition by name, raising ValueError for an
+// unsupported or unknown name instead of falling back to a default.
+template <typename Enum>
+Enum from_name(const std::map<std::string, Enum> &names,
+               const std::map<std::string, std::string> &unsupported,
+               const std::string &name, const std::string &argument) {
+  const auto reason = unsupported.find(name);
+  if (reason != unsupported.end()) {
+    throw py::value_error(reason->second);
+  }
+  const auto found = names.find(name);
+  if (found == names.end()) {
+    std::string message = "unknown " + argument + " '" + name + "'; valid " +
+                          argument + " values are: ";
+    for (auto it = names.begin(); it != names.end(); ++it) {
+      message += (it == names.begin() ? "" : ", ") + it->first;
+    }
+    throw py::value_error(message);
+  }
+  return found->second;
+}
 } // namespace njettiness
 
 typedef struct {
@@ -121,11 +132,10 @@ typedef struct {
   PyObject *next;
 } SwigPyObject;
 
-template <typename T> T swigtocpp(nb::handle obj) {
+template <typename T> T swigtocpp(py::object obj) {
   // unwraps python object to get the cpp pointer
   // from the swig bindings
-  nb::object self = obj.attr("this");
-  auto upointer = self.ptr();
+  auto upointer = obj.attr("this").ptr();
   auto swigpointer = reinterpret_cast<SwigPyObject *>(upointer);
   auto objpointervoid = swigpointer->ptr;
   auto objpointer = reinterpret_cast<T>(objpointervoid);
@@ -140,28 +150,29 @@ public:
     auto a = cse[0];
     return a;
   }
+  void setCluster() {}
 };
 
-output_wrapper interfacemulti(nb::handle pxi, nb::handle pyi, nb::handle pzi,
-                              nb::handle Ei, nb::handle starts,
-                              nb::handle stops, nb::handle jetdef) {
+output_wrapper interfacemulti(array_d pxi, array_d pyi, array_d pzi, array_d Ei,
+                              array_i starts, array_i stops,
+                              py::object jetdef) {
   // requesting buffer information of the input
-  auto infostarts = forcecast<int>(starts);
-  auto infostops = forcecast<int>(stops);
-  auto infopx = forcecast<double>(pxi);
-  auto infopy = forcecast<double>(pyi);
-  auto infopz = forcecast<double>(pzi);
-  auto infoE = forcecast<double>(Ei);
+  py::buffer_info infostarts = starts.request();
+  py::buffer_info infostops = stops.request();
+  py::buffer_info infopx = pxi.request();
+  py::buffer_info infopy = pyi.request();
+  py::buffer_info infopz = pzi.request();
+  py::buffer_info infoE = Ei.request();
 
   // pointers to the initial values
-  auto startsptr = infostarts.data();
-  auto stopsptr = infostops.data();
-  auto pxptr = infopx.data();
-  auto pyptr = infopy.data();
-  auto pzptr = infopz.data();
-  auto Eptr = infoE.data();
+  auto startsptr = static_cast<int *>(infostarts.ptr);
+  auto stopsptr = static_cast<int *>(infostops.ptr);
+  auto pxptr = static_cast<double *>(infopx.ptr);
+  auto pyptr = static_cast<double *>(infopy.ptr);
+  auto pzptr = static_cast<double *>(infopz.ptr);
+  auto Eptr = static_cast<double *>(infoE.ptr);
 
-  int dimoff = infostarts.shape(0);
+  int dimoff = infostarts.shape[0];
   output_wrapper ow;
   for (int i = 0; i < dimoff; i++) {
     std::vector<fj::PseudoJet> particles;
@@ -183,24 +194,28 @@ output_wrapper interfacemulti(nb::handle pxi, nb::handle pyi, nb::handle pzi,
   return ow;
 }
 
-NB_MODULE(_ext, m) {
-  // fastjet::Error and bare-string throws are not std::exceptions; callers
-  // expect RuntimeError, not SystemError.
-  nb::register_exception_translator([](const std::exception_ptr &p, void *) {
+PYBIND11_MODULE(_ext, m) {
+  using namespace fastjet;
+
+  // fastjet::Error does not derive from std::exception, so pybind11 would
+  // report it as "Caught an unknown exception!"; raise its message instead.
+  py::register_exception_translator([](std::exception_ptr p) {
     try {
-      std::rethrow_exception(p);
-    } catch (const std::exception &) {
-      throw; // nanobind's built-in translators
-    } catch (...) {
-      PyErr_SetString(PyExc_RuntimeError, "Caught an unknown exception!");
+      if (p) {
+        std::rethrow_exception(p);
+      }
+    } catch (const fastjet::Error &e) {
+      PyErr_SetString(PyExc_RuntimeError, e.message().c_str());
     }
   });
-  using namespace fastjet;
-  m.def("interfacemulti", &interfacemulti);
+
+  m.def("interfacemulti", &interfacemulti,
+        py::return_value_policy::take_ownership);
   /// Jet algorithm definitions
 
-  nb::class_<output_wrapper>(m, "output_wrapper")
-      .def_prop_ro("cse", &output_wrapper::getCluster)
+  py::class_<output_wrapper>(m, "output_wrapper")
+      .def_property("cse", &output_wrapper::getCluster,
+                    &output_wrapper::setCluster)
       .def(
           "to_numpy",
           [](const output_wrapper ow, double min_pt = 0) {
@@ -211,25 +226,35 @@ NB_MODULE(_ext, m) {
             for (int i = 0; i < len; i++) {
               jk += css[i]->inclusive_jets(min_pt).size();
             }
-            auto px = empty_array<double>(jk);
-            auto &bufpx = px;
-            double *ptrpx = bufpx.data();
+            auto px = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {jk}, {sizeof(double)}));
+            auto bufpx = px.request();
+            double *ptrpx = (double *)bufpx.ptr;
 
-            auto py = empty_array<double>(jk);
-            auto &bufpy = py;
-            double *ptrpy = bufpy.data();
+            auto py = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {jk}, {sizeof(double)}));
+            auto bufpy = py.request();
+            double *ptrpy = (double *)bufpy.ptr;
 
-            auto pz = empty_array<double>(jk);
-            auto &bufpz = pz;
-            double *ptrpz = bufpz.data();
+            auto pz = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {jk}, {sizeof(double)}));
+            auto bufpz = pz.request();
+            double *ptrpz = (double *)bufpz.ptr;
 
-            auto E = empty_array<double>(jk);
-            auto &bufE = E;
-            double *ptrE = bufE.data();
+            auto E = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {jk}, {sizeof(double)}));
+            auto bufE = E.request();
+            double *ptrE = (double *)bufE.ptr;
 
-            auto off = empty_array<int>(len + 1);
-            auto &bufoff = off;
-            int *ptroff = bufoff.data();
+            auto off = py::array(py::buffer_info(
+                nullptr, sizeof(int), py::format_descriptor<int>::value, 1,
+                {len + 1}, {sizeof(int)}));
+            auto bufoff = off.request();
+            int *ptroff = (int *)bufoff.ptr;
             size_t idxe = 0;
             *ptroff = 0;
             ptroff++;
@@ -268,21 +293,27 @@ NB_MODULE(_ext, m) {
             }
             jk++;
 
-            auto parid = empty_array<int>(sizepar);
-            auto &bufparid = parid;
-            int *ptrid = bufparid.data();
+            auto parid = py::array(py::buffer_info(
+                nullptr, sizeof(int), py::format_descriptor<int>::value, 1,
+                {sizepar}, {sizeof(int)}));
+            auto bufparid = parid.request();
+            int *ptrid = (int *)bufparid.ptr;
 
-            auto eventoffsets = empty_array<int>(len + 1);
-            auto &bufeventoffsets = eventoffsets;
-            int *ptreventoffsets = bufeventoffsets.data();
+            auto eventoffsets = py::array(py::buffer_info(
+                nullptr, sizeof(int), py::format_descriptor<int>::value, 1,
+                {len + 1}, {sizeof(int)}));
+            auto bufeventoffsets = eventoffsets.request();
+            int *ptreventoffsets = (int *)bufeventoffsets.ptr;
             size_t eventidx = 0;
 
             ptreventoffsets[eventidx] = 0;
             eventidx++;
 
-            auto jetoffsets = empty_array<int>(jk);
-            auto &bufjetoffsets = jetoffsets;
-            int *ptrjetoffsets = bufjetoffsets.data();
+            auto jetoffsets = py::array(py::buffer_info(
+                nullptr, sizeof(int), py::format_descriptor<int>::value, 1,
+                {jk}, {sizeof(int)}));
+            auto bufjetoffsets = jetoffsets.request();
+            int *ptrjetoffsets = (int *)bufjetoffsets.ptr;
             size_t jetidx = 0;
 
             size_t idxh = 0;
@@ -335,25 +366,35 @@ NB_MODULE(_ext, m) {
               jk += css[i]->exclusive_jets(n_jets).size();
             }
 
-            auto px = empty_array<double>(jk);
-            auto &bufpx = px;
-            double *ptrpx = bufpx.data();
+            auto px = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {jk}, {sizeof(double)}));
+            auto bufpx = px.request();
+            double *ptrpx = (double *)bufpx.ptr;
 
-            auto py = empty_array<double>(jk);
-            auto &bufpy = py;
-            double *ptrpy = bufpy.data();
+            auto py = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {jk}, {sizeof(double)}));
+            auto bufpy = py.request();
+            double *ptrpy = (double *)bufpy.ptr;
 
-            auto pz = empty_array<double>(jk);
-            auto &bufpz = pz;
-            double *ptrpz = bufpz.data();
+            auto pz = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {jk}, {sizeof(double)}));
+            auto bufpz = pz.request();
+            double *ptrpz = (double *)bufpz.ptr;
 
-            auto E = empty_array<double>(jk);
-            auto &bufE = E;
-            double *ptrE = bufE.data();
+            auto E = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {jk}, {sizeof(double)}));
+            auto bufE = E.request();
+            double *ptrE = (double *)bufE.ptr;
 
-            auto off = empty_array<int>(len + 1);
-            auto &bufoff = off;
-            int *ptroff = bufoff.data();
+            auto off = py::array(py::buffer_info(
+                nullptr, sizeof(int), py::format_descriptor<int>::value, 1,
+                {len + 1}, {sizeof(int)}));
+            auto bufoff = off.request();
+            int *ptroff = (int *)bufoff.ptr;
             size_t idxe = 0;
             *ptroff = 0;
             ptroff++;
@@ -389,25 +430,35 @@ NB_MODULE(_ext, m) {
               jk += css[i]->exclusive_jets_up_to(n_jets).size();
             }
 
-            auto px = empty_array<double>(jk);
-            auto &bufpx = px;
-            double *ptrpx = bufpx.data();
+            auto px = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {jk}, {sizeof(double)}));
+            auto bufpx = px.request();
+            double *ptrpx = (double *)bufpx.ptr;
 
-            auto py = empty_array<double>(jk);
-            auto &bufpy = py;
-            double *ptrpy = bufpy.data();
+            auto py = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {jk}, {sizeof(double)}));
+            auto bufpy = py.request();
+            double *ptrpy = (double *)bufpy.ptr;
 
-            auto pz = empty_array<double>(jk);
-            auto &bufpz = pz;
-            double *ptrpz = bufpz.data();
+            auto pz = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {jk}, {sizeof(double)}));
+            auto bufpz = pz.request();
+            double *ptrpz = (double *)bufpz.ptr;
 
-            auto E = empty_array<double>(jk);
-            auto &bufE = E;
-            double *ptrE = bufE.data();
+            auto E = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {jk}, {sizeof(double)}));
+            auto bufE = E.request();
+            double *ptrE = (double *)bufE.ptr;
 
-            auto off = empty_array<int>(len + 1);
-            auto &bufoff = off;
-            int *ptroff = bufoff.data();
+            auto off = py::array(py::buffer_info(
+                nullptr, sizeof(int), py::format_descriptor<int>::value, 1,
+                {len + 1}, {sizeof(int)}));
+            auto bufoff = off.request();
+            int *ptroff = (int *)bufoff.ptr;
             size_t idxe = 0;
             *ptroff = 0;
             ptroff++;
@@ -446,21 +497,27 @@ NB_MODULE(_ext, m) {
             }
             jk++;
 
-            auto parid = empty_array<int>(sizepar);
-            auto &bufparid = parid;
-            int *ptrid = bufparid.data();
+            auto parid = py::array(py::buffer_info(
+                nullptr, sizeof(int), py::format_descriptor<int>::value, 1,
+                {sizepar}, {sizeof(int)}));
+            auto bufparid = parid.request();
+            int *ptrid = (int *)bufparid.ptr;
 
-            auto eventoffsets = empty_array<int>(len + 1);
-            auto &bufeventoffsets = eventoffsets;
-            int *ptreventoffsets = bufeventoffsets.data();
+            auto eventoffsets = py::array(py::buffer_info(
+                nullptr, sizeof(int), py::format_descriptor<int>::value, 1,
+                {len + 1}, {sizeof(int)}));
+            auto bufeventoffsets = eventoffsets.request();
+            int *ptreventoffsets = (int *)bufeventoffsets.ptr;
             size_t eventidx = 0;
 
             ptreventoffsets[eventidx] = 0;
             eventidx++;
 
-            auto jetoffsets = empty_array<int>(jk);
-            auto &bufjetoffsets = jetoffsets;
-            int *ptrjetoffsets = bufjetoffsets.data();
+            auto jetoffsets = py::array(py::buffer_info(
+                nullptr, sizeof(int), py::format_descriptor<int>::value, 1,
+                {jk}, {sizeof(int)}));
+            auto bufjetoffsets = jetoffsets.request();
+            int *ptrjetoffsets = (int *)bufjetoffsets.ptr;
             size_t jetidx = 0;
 
             size_t idxh = 0;
@@ -515,25 +572,35 @@ NB_MODULE(_ext, m) {
               jk += css[i]->exclusive_jets(dcut).size();
             }
 
-            auto px = empty_array<double>(jk);
-            auto &bufpx = px;
-            double *ptrpx = bufpx.data();
+            auto px = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {jk}, {sizeof(double)}));
+            auto bufpx = px.request();
+            double *ptrpx = (double *)bufpx.ptr;
 
-            auto py = empty_array<double>(jk);
-            auto &bufpy = py;
-            double *ptrpy = bufpy.data();
+            auto py = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {jk}, {sizeof(double)}));
+            auto bufpy = py.request();
+            double *ptrpy = (double *)bufpy.ptr;
 
-            auto pz = empty_array<double>(jk);
-            auto &bufpz = pz;
-            double *ptrpz = bufpz.data();
+            auto pz = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {jk}, {sizeof(double)}));
+            auto bufpz = pz.request();
+            double *ptrpz = (double *)bufpz.ptr;
 
-            auto E = empty_array<double>(jk);
-            auto &bufE = E;
-            double *ptrE = bufE.data();
+            auto E = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {jk}, {sizeof(double)}));
+            auto bufE = E.request();
+            double *ptrE = (double *)bufE.ptr;
 
-            auto off = empty_array<int>(len + 1);
-            auto &bufoff = off;
-            int *ptroff = bufoff.data();
+            auto off = py::array(py::buffer_info(
+                nullptr, sizeof(int), py::format_descriptor<int>::value, 1,
+                {len + 1}, {sizeof(int)}));
+            auto bufoff = off.request();
+            int *ptroff = (int *)bufoff.ptr;
             size_t idxe = 0;
             *ptroff = 0;
             ptroff++;
@@ -568,25 +635,35 @@ NB_MODULE(_ext, m) {
             for (int i = 0; i < len; i++) {
               jk += css[i]->exclusive_jets_ycut(ycut).size();
             }
-            auto px = empty_array<double>(jk);
-            auto &bufpx = px;
-            double *ptrpx = bufpx.data();
+            auto px = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {jk}, {sizeof(double)}));
+            auto bufpx = px.request();
+            double *ptrpx = (double *)bufpx.ptr;
 
-            auto py = empty_array<double>(jk);
-            auto &bufpy = py;
-            double *ptrpy = bufpy.data();
+            auto py = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {jk}, {sizeof(double)}));
+            auto bufpy = py.request();
+            double *ptrpy = (double *)bufpy.ptr;
 
-            auto pz = empty_array<double>(jk);
-            auto &bufpz = pz;
-            double *ptrpz = bufpz.data();
+            auto pz = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {jk}, {sizeof(double)}));
+            auto bufpz = pz.request();
+            double *ptrpz = (double *)bufpz.ptr;
 
-            auto E = empty_array<double>(jk);
-            auto &bufE = E;
-            double *ptrE = bufE.data();
+            auto E = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {jk}, {sizeof(double)}));
+            auto bufE = E.request();
+            double *ptrE = (double *)bufE.ptr;
 
-            auto off = empty_array<int>(len + 1);
-            auto &bufoff = off;
-            int *ptroff = bufoff.data();
+            auto off = py::array(py::buffer_info(
+                nullptr, sizeof(int), py::format_descriptor<int>::value, 1,
+                {len + 1}, {sizeof(int)}));
+            auto bufoff = off.request();
+            int *ptroff = (int *)bufoff.ptr;
             size_t idxe = 0;
             *ptroff = 0;
             ptroff++;
@@ -617,13 +694,17 @@ NB_MODULE(_ext, m) {
             auto css = ow.cse;
             int64_t len = css.size();
 
-            auto parid = empty_array<double>(len);
-            auto &bufparid = parid;
-            double *ptrid = bufparid.data();
+            auto parid = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {len}, {sizeof(double)}));
+            auto bufparid = parid.request();
+            double *ptrid = (double *)bufparid.ptr;
 
-            auto eventoffsets = empty_array<int>(len);
-            auto &bufeventoffsets = eventoffsets;
-            int *ptreventoffsets = bufeventoffsets.data();
+            auto eventoffsets = py::array(py::buffer_info(
+                nullptr, sizeof(int), py::format_descriptor<int>::value, 1,
+                {len}, {sizeof(int)}));
+            auto bufeventoffsets = eventoffsets.request();
+            int *ptreventoffsets = (int *)bufeventoffsets.ptr;
             size_t eventidx = 0;
             size_t idxh = 0;
             auto eventprev = 0;
@@ -650,13 +731,17 @@ NB_MODULE(_ext, m) {
             auto css = ow.cse;
             auto len = css.size();
 
-            auto parid = empty_array<double>(len);
-            auto &bufparid = parid;
-            double *ptrid = bufparid.data();
+            auto parid = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {len}, {sizeof(double)}));
+            auto bufparid = parid.request();
+            double *ptrid = (double *)bufparid.ptr;
 
-            auto eventoffsets = empty_array<int>(len);
-            auto &bufeventoffsets = eventoffsets;
-            int *ptreventoffsets = bufeventoffsets.data();
+            auto eventoffsets = py::array(py::buffer_info(
+                nullptr, sizeof(int), py::format_descriptor<int>::value, 1,
+                {len}, {sizeof(int)}));
+            auto bufeventoffsets = eventoffsets.request();
+            int *ptreventoffsets = (int *)bufeventoffsets.ptr;
             size_t eventidx = 0;
             size_t idxh = 0;
             auto eventprev = 0;
@@ -683,13 +768,17 @@ NB_MODULE(_ext, m) {
             auto css = ow.cse;
             auto len = css.size();
 
-            auto parid = empty_array<double>(len);
-            auto &bufparid = parid;
-            double *ptrid = bufparid.data();
+            auto parid = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {len}, {sizeof(double)}));
+            auto bufparid = parid.request();
+            double *ptrid = (double *)bufparid.ptr;
 
-            auto eventoffsets = empty_array<int>(len);
-            auto &bufeventoffsets = eventoffsets;
-            int *ptreventoffsets = bufeventoffsets.data();
+            auto eventoffsets = py::array(py::buffer_info(
+                nullptr, sizeof(int), py::format_descriptor<int>::value, 1,
+                {len}, {sizeof(int)}));
+            auto bufeventoffsets = eventoffsets.request();
+            int *ptreventoffsets = (int *)bufeventoffsets.ptr;
             size_t eventidx = 0;
             size_t idxh = 0;
             auto eventprev = 0;
@@ -716,13 +805,17 @@ NB_MODULE(_ext, m) {
             auto css = ow.cse;
             auto len = css.size();
 
-            auto parid = empty_array<double>(len);
-            auto &bufparid = parid;
-            double *ptrid = bufparid.data();
+            auto parid = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {len}, {sizeof(double)}));
+            auto bufparid = parid.request();
+            double *ptrid = (double *)bufparid.ptr;
 
-            auto eventoffsets = empty_array<int>(len);
-            auto &bufeventoffsets = eventoffsets;
-            int *ptreventoffsets = bufeventoffsets.data();
+            auto eventoffsets = py::array(py::buffer_info(
+                nullptr, sizeof(int), py::format_descriptor<int>::value, 1,
+                {len}, {sizeof(int)}));
+            auto bufeventoffsets = eventoffsets.request();
+            int *ptreventoffsets = (int *)bufeventoffsets.ptr;
             size_t eventidx = 0;
             size_t idxh = 0;
             auto eventprev = 0;
@@ -749,13 +842,17 @@ NB_MODULE(_ext, m) {
             auto css = ow.cse;
             auto len = css.size();
 
-            auto parid = empty_array<double>(len);
-            auto &bufparid = parid;
-            double *ptrid = bufparid.data();
+            auto parid = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {len}, {sizeof(double)}));
+            auto bufparid = parid.request();
+            double *ptrid = (double *)bufparid.ptr;
 
-            auto eventoffsets = empty_array<int>(len);
-            auto &bufeventoffsets = eventoffsets;
-            int *ptreventoffsets = bufeventoffsets.data();
+            auto eventoffsets = py::array(py::buffer_info(
+                nullptr, sizeof(int), py::format_descriptor<int>::value, 1,
+                {len}, {sizeof(int)}));
+            auto bufeventoffsets = eventoffsets.request();
+            int *ptreventoffsets = (int *)bufeventoffsets.ptr;
             size_t eventidx = 0;
             size_t idxh = 0;
             auto eventprev = 0;
@@ -782,13 +879,17 @@ NB_MODULE(_ext, m) {
             auto css = ow.cse;
             auto len = css.size();
 
-            auto parid = empty_array<double>(len);
-            auto &bufparid = parid;
-            double *ptrid = bufparid.data();
+            auto parid = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {len}, {sizeof(double)}));
+            auto bufparid = parid.request();
+            double *ptrid = (double *)bufparid.ptr;
 
-            auto eventoffsets = empty_array<int>(len);
-            auto &bufeventoffsets = eventoffsets;
-            int *ptreventoffsets = bufeventoffsets.data();
+            auto eventoffsets = py::array(py::buffer_info(
+                nullptr, sizeof(int), py::format_descriptor<int>::value, 1,
+                {len}, {sizeof(int)}));
+            auto bufeventoffsets = eventoffsets.request();
+            int *ptreventoffsets = (int *)bufeventoffsets.ptr;
             size_t eventidx = 0;
             size_t idxh = 0;
             auto eventprev = 0;
@@ -811,20 +912,21 @@ NB_MODULE(_ext, m) {
       )pbdoc")
       .def(
           "to_numpy_exclusive_subjets_dcut",
-          [](const output_wrapper ow, nb::handle pxi, nb::handle pyi,
-             nb::handle pzi, nb::handle Ei, double dcut = 0) {
-            auto infopx = forcecast<double>(pxi);
-            auto infopy = forcecast<double>(
-                pyi); // requesting buffer information of the input
-            auto infopz = forcecast<double>(pzi);
-            auto infoE = forcecast<double>(Ei);
+          [](const output_wrapper ow, array_d pxi, array_d pyi, array_d pzi,
+             array_d Ei, double dcut = 0) {
+            py::buffer_info infopx = pxi.request();
+            py::buffer_info infopy =
+                pyi.request(); // requesting buffer information of the input
+            py::buffer_info infopz = pzi.request();
+            py::buffer_info infoE = Ei.request();
 
-            auto pxptr = infopx.data();
-            auto pyptr = infopy.data(); // pointer to the initial value
-            auto pzptr = infopz.data();
-            auto Eptr = infoE.data();
+            auto pxptr = static_cast<double *>(infopx.ptr);
+            auto pyptr = static_cast<double *>(
+                infopy.ptr); // pointer to the initial value
+            auto pzptr = static_cast<double *>(infopz.ptr);
+            auto Eptr = static_cast<double *>(infoE.ptr);
 
-            int dimpx = infopx.shape(0);
+            int dimpx = infopx.shape[0];
             auto css = ow.cse;
             int64_t len = css.size();
             // Don't specify the size if using push_back.
@@ -857,25 +959,35 @@ NB_MODULE(_ext, m) {
               auto jets = ow.cse[i]->inclusive_jets();
               jk += css[i]->exclusive_subjets(jets[indices[i]], dcut).size();
             }
-            auto px = empty_array<double>(jk);
-            auto &bufpx = px;
-            double *ptrpx = bufpx.data();
+            auto px = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {jk}, {sizeof(double)}));
+            auto bufpx = px.request();
+            double *ptrpx = (double *)bufpx.ptr;
 
-            auto py = empty_array<double>(jk);
-            auto &bufpy = py;
-            double *ptrpy = bufpy.data();
+            auto py = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {jk}, {sizeof(double)}));
+            auto bufpy = py.request();
+            double *ptrpy = (double *)bufpy.ptr;
 
-            auto pz = empty_array<double>(jk);
-            auto &bufpz = pz;
-            double *ptrpz = bufpz.data();
+            auto pz = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {jk}, {sizeof(double)}));
+            auto bufpz = pz.request();
+            double *ptrpz = (double *)bufpz.ptr;
 
-            auto E = empty_array<double>(jk);
-            auto &bufE = E;
-            double *ptrE = bufE.data();
+            auto E = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {jk}, {sizeof(double)}));
+            auto bufE = E.request();
+            double *ptrE = (double *)bufE.ptr;
 
-            auto off = empty_array<int>(len + 1);
-            auto &bufoff = off;
-            int *ptroff = bufoff.data();
+            auto off = py::array(py::buffer_info(
+                nullptr, sizeof(int), py::format_descriptor<int>::value, 1,
+                {len + 1}, {sizeof(int)}));
+            auto bufoff = off.request();
+            int *ptroff = (int *)bufoff.ptr;
 
             size_t idxe = 0;
             *ptroff = 0;
@@ -904,20 +1016,21 @@ NB_MODULE(_ext, m) {
       )pbdoc")
       .def(
           "to_numpy_exclusive_subjets_nsub",
-          [](const output_wrapper ow, nb::handle pxi, nb::handle pyi,
-             nb::handle pzi, nb::handle Ei, int nsub = 0) {
-            auto infopx = forcecast<double>(pxi);
-            auto infopy = forcecast<double>(
-                pyi); // requesting buffer information of the input
-            auto infopz = forcecast<double>(pzi);
-            auto infoE = forcecast<double>(Ei);
+          [](const output_wrapper ow, array_d pxi, array_d pyi, array_d pzi,
+             array_d Ei, int nsub = 0) {
+            py::buffer_info infopx = pxi.request();
+            py::buffer_info infopy =
+                pyi.request(); // requesting buffer information of the input
+            py::buffer_info infopz = pzi.request();
+            py::buffer_info infoE = Ei.request();
 
-            auto pxptr = infopx.data();
-            auto pyptr = infopy.data(); // pointer to the initial value
-            auto pzptr = infopz.data();
-            auto Eptr = infoE.data();
+            auto pxptr = static_cast<double *>(infopx.ptr);
+            auto pyptr = static_cast<double *>(
+                infopy.ptr); // pointer to the initial value
+            auto pzptr = static_cast<double *>(infopz.ptr);
+            auto Eptr = static_cast<double *>(infoE.ptr);
 
-            int dimpx = infopx.shape(0);
+            int dimpx = infopx.shape[0];
             auto css = ow.cse;
             int64_t len = css.size();
             // Don't specify the size if using push_back.
@@ -950,25 +1063,35 @@ NB_MODULE(_ext, m) {
               auto jets = ow.cse[i]->inclusive_jets();
               jk += css[i]->exclusive_subjets(jets[indices[i]], nsub).size();
             }
-            auto px = empty_array<double>(jk);
-            auto &bufpx = px;
-            double *ptrpx = bufpx.data();
+            auto px = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {jk}, {sizeof(double)}));
+            auto bufpx = px.request();
+            double *ptrpx = (double *)bufpx.ptr;
 
-            auto py = empty_array<double>(jk);
-            auto &bufpy = py;
-            double *ptrpy = bufpy.data();
+            auto py = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {jk}, {sizeof(double)}));
+            auto bufpy = py.request();
+            double *ptrpy = (double *)bufpy.ptr;
 
-            auto pz = empty_array<double>(jk);
-            auto &bufpz = pz;
-            double *ptrpz = bufpz.data();
+            auto pz = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {jk}, {sizeof(double)}));
+            auto bufpz = pz.request();
+            double *ptrpz = (double *)bufpz.ptr;
 
-            auto E = empty_array<double>(jk);
-            auto &bufE = E;
-            double *ptrE = bufE.data();
+            auto E = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {jk}, {sizeof(double)}));
+            auto bufE = E.request();
+            double *ptrE = (double *)bufE.ptr;
 
-            auto off = empty_array<int>(len + 1);
-            auto &bufoff = off;
-            int *ptroff = bufoff.data();
+            auto off = py::array(py::buffer_info(
+                nullptr, sizeof(int), py::format_descriptor<int>::value, 1,
+                {len + 1}, {sizeof(int)}));
+            auto bufoff = off.request();
+            int *ptroff = (int *)bufoff.ptr;
 
             size_t idxe = 0;
             *ptroff = 0;
@@ -997,20 +1120,21 @@ NB_MODULE(_ext, m) {
       )pbdoc")
       .def(
           "to_numpy_exclusive_subjets_up_to",
-          [](const output_wrapper ow, nb::handle pxi, nb::handle pyi,
-             nb::handle pzi, nb::handle Ei, int nsub = 0) {
-            auto infopx = forcecast<double>(pxi);
-            auto infopy = forcecast<double>(
-                pyi); // requesting buffer information of the input
-            auto infopz = forcecast<double>(pzi);
-            auto infoE = forcecast<double>(Ei);
+          [](const output_wrapper ow, array_d pxi, array_d pyi, array_d pzi,
+             array_d Ei, int nsub = 0) {
+            py::buffer_info infopx = pxi.request();
+            py::buffer_info infopy =
+                pyi.request(); // requesting buffer information of the input
+            py::buffer_info infopz = pzi.request();
+            py::buffer_info infoE = Ei.request();
 
-            auto pxptr = infopx.data();
-            auto pyptr = infopy.data(); // pointer to the initial value
-            auto pzptr = infopz.data();
-            auto Eptr = infoE.data();
+            auto pxptr = static_cast<double *>(infopx.ptr);
+            auto pyptr = static_cast<double *>(
+                infopy.ptr); // pointer to the initial value
+            auto pzptr = static_cast<double *>(infopz.ptr);
+            auto Eptr = static_cast<double *>(infoE.ptr);
 
-            int dimpx = infopx.shape(0);
+            int dimpx = infopx.shape[0];
             auto css = ow.cse;
             int64_t len = css.size();
             // Don't specify the size if using push_back.
@@ -1045,25 +1169,35 @@ NB_MODULE(_ext, m) {
                         ->exclusive_subjets_up_to(jets[indices[i]], nsub)
                         .size();
             }
-            auto px = empty_array<double>(jk);
-            auto &bufpx = px;
-            double *ptrpx = bufpx.data();
+            auto px = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {jk}, {sizeof(double)}));
+            auto bufpx = px.request();
+            double *ptrpx = (double *)bufpx.ptr;
 
-            auto py = empty_array<double>(jk);
-            auto &bufpy = py;
-            double *ptrpy = bufpy.data();
+            auto py = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {jk}, {sizeof(double)}));
+            auto bufpy = py.request();
+            double *ptrpy = (double *)bufpy.ptr;
 
-            auto pz = empty_array<double>(jk);
-            auto &bufpz = pz;
-            double *ptrpz = bufpz.data();
+            auto pz = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {jk}, {sizeof(double)}));
+            auto bufpz = pz.request();
+            double *ptrpz = (double *)bufpz.ptr;
 
-            auto E = empty_array<double>(jk);
-            auto &bufE = E;
-            double *ptrE = bufE.data();
+            auto E = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {jk}, {sizeof(double)}));
+            auto bufE = E.request();
+            double *ptrE = (double *)bufE.ptr;
 
-            auto off = empty_array<int>(len + 1);
-            auto &bufoff = off;
-            int *ptroff = bufoff.data();
+            auto off = py::array(py::buffer_info(
+                nullptr, sizeof(int), py::format_descriptor<int>::value, 1,
+                {len + 1}, {sizeof(int)}));
+            auto bufoff = off.request();
+            int *ptroff = (int *)bufoff.ptr;
 
             size_t idxe = 0;
             *ptroff = 0;
@@ -1093,21 +1227,22 @@ NB_MODULE(_ext, m) {
       )pbdoc")
       .def(
           "to_numpy_exclusive_subdmerge",
-          [](const output_wrapper ow, nb::handle pxi, nb::handle pyi,
-             nb::handle pzi, nb::handle Ei, int nsub = 0) {
-            auto infopx = forcecast<double>(pxi);
-            auto infopy = forcecast<double>(
-                pyi); // requesting buffer information of the input
-            auto infopz = forcecast<double>(pzi);
-            auto infoE = forcecast<double>(Ei);
+          [](const output_wrapper ow, array_d pxi, array_d pyi, array_d pzi,
+             array_d Ei, int nsub = 0) {
+            py::buffer_info infopx = pxi.request();
+            py::buffer_info infopy =
+                pyi.request(); // requesting buffer information of the input
+            py::buffer_info infopz = pzi.request();
+            py::buffer_info infoE = Ei.request();
 
-            auto pxptr = infopx.data();
-            auto pyptr = infopy.data(); // pointer to the initial value
-            auto pzptr = infopz.data();
-            auto Eptr = infoE.data();
+            auto pxptr = static_cast<double *>(infopx.ptr);
+            auto pyptr = static_cast<double *>(
+                infopy.ptr); // pointer to the initial value
+            auto pzptr = static_cast<double *>(infopz.ptr);
+            auto Eptr = static_cast<double *>(infoE.ptr);
 
-            int dimpx = infopx.shape(0);
-            int dimpy = infopy.shape(0);
+            int dimpx = infopx.shape[0];
+            int dimpy = infopy.shape[0];
             auto css = ow.cse;
             int64_t len = css.size();
             // Don't specify the size if using push_back.
@@ -1135,13 +1270,17 @@ NB_MODULE(_ext, m) {
               }
               indices.push_back(got->second);
             }
-            auto out_value = empty_array<double>(dimpy);
-            auto &bufpx = out_value;
-            double *ptrpx = bufpx.data();
+            auto out_value = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {dimpy}, {sizeof(double)}));
+            auto bufpx = out_value.request();
+            double *ptrpx = (double *)bufpx.ptr;
 
-            auto off = empty_array<int>(len + 1);
-            auto &bufoff = off;
-            int *ptroff = bufoff.data();
+            auto off = py::array(py::buffer_info(
+                nullptr, sizeof(int), py::format_descriptor<int>::value, 1,
+                {len + 1}, {sizeof(int)}));
+            auto bufoff = off.request();
+            int *ptroff = (int *)bufoff.ptr;
 
             size_t idxe = 0;
             *ptroff = 0;
@@ -1166,21 +1305,22 @@ NB_MODULE(_ext, m) {
       )pbdoc")
       .def(
           "to_numpy_exclusive_subdmerge_max",
-          [](const output_wrapper ow, nb::handle pxi, nb::handle pyi,
-             nb::handle pzi, nb::handle Ei, int nsub = 0) {
-            auto infopx = forcecast<double>(pxi);
-            auto infopy = forcecast<double>(
-                pyi); // requesting buffer information of the input
-            auto infopz = forcecast<double>(pzi);
-            auto infoE = forcecast<double>(Ei);
+          [](const output_wrapper ow, array_d pxi, array_d pyi, array_d pzi,
+             array_d Ei, int nsub = 0) {
+            py::buffer_info infopx = pxi.request();
+            py::buffer_info infopy =
+                pyi.request(); // requesting buffer information of the input
+            py::buffer_info infopz = pzi.request();
+            py::buffer_info infoE = Ei.request();
 
-            auto pxptr = infopx.data();
-            auto pyptr = infopy.data(); // pointer to the initial value
-            auto pzptr = infopz.data();
-            auto Eptr = infoE.data();
+            auto pxptr = static_cast<double *>(infopx.ptr);
+            auto pyptr = static_cast<double *>(
+                infopy.ptr); // pointer to the initial value
+            auto pzptr = static_cast<double *>(infopz.ptr);
+            auto Eptr = static_cast<double *>(infoE.ptr);
 
-            int dimpx = infopx.shape(0);
-            int dimpy = infopy.shape(0);
+            int dimpx = infopx.shape[0];
+            int dimpy = infopy.shape[0];
             auto css = ow.cse;
             int64_t len = css.size();
             // Don't specify the size if using push_back.
@@ -1208,13 +1348,17 @@ NB_MODULE(_ext, m) {
               }
               indices.push_back(got->second);
             }
-            auto out_value = empty_array<double>(dimpy);
-            auto &bufpx = out_value;
-            double *ptrpx = bufpx.data();
+            auto out_value = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {dimpy}, {sizeof(double)}));
+            auto bufpx = out_value.request();
+            double *ptrpx = (double *)bufpx.ptr;
 
-            auto off = empty_array<int>(len + 1);
-            auto &bufoff = off;
-            int *ptroff = bufoff.data();
+            auto off = py::array(py::buffer_info(
+                nullptr, sizeof(int), py::format_descriptor<int>::value, 1,
+                {len + 1}, {sizeof(int)}));
+            auto bufoff = off.request();
+            int *ptroff = (int *)bufoff.ptr;
 
             size_t idxe = 0;
             *ptroff = 0;
@@ -1239,21 +1383,22 @@ NB_MODULE(_ext, m) {
       )pbdoc")
       .def(
           "to_numpy_n_exclusive_subjets",
-          [](const output_wrapper ow, nb::handle pxi, nb::handle pyi,
-             nb::handle pzi, nb::handle Ei, double dcut = 0) {
-            auto infopx = forcecast<double>(pxi);
-            auto infopy = forcecast<double>(
-                pyi); // requesting buffer information of the input
-            auto infopz = forcecast<double>(pzi);
-            auto infoE = forcecast<double>(Ei);
+          [](const output_wrapper ow, array_d pxi, array_d pyi, array_d pzi,
+             array_d Ei, double dcut = 0) {
+            py::buffer_info infopx = pxi.request();
+            py::buffer_info infopy =
+                pyi.request(); // requesting buffer information of the input
+            py::buffer_info infopz = pzi.request();
+            py::buffer_info infoE = Ei.request();
 
-            auto pxptr = infopx.data();
-            auto pyptr = infopy.data(); // pointer to the initial value
-            auto pzptr = infopz.data();
-            auto Eptr = infoE.data();
+            auto pxptr = static_cast<double *>(infopx.ptr);
+            auto pyptr = static_cast<double *>(
+                infopy.ptr); // pointer to the initial value
+            auto pzptr = static_cast<double *>(infopz.ptr);
+            auto Eptr = static_cast<double *>(infoE.ptr);
 
-            int dimpx = infopx.shape(0);
-            int dimpy = infopy.shape(0);
+            int dimpx = infopx.shape[0];
+            int dimpy = infopy.shape[0];
             auto css = ow.cse;
             int64_t len = css.size();
             // Don't specify the size if using push_back.
@@ -1281,13 +1426,17 @@ NB_MODULE(_ext, m) {
               }
               indices.push_back(got->second);
             }
-            auto out_value = empty_array<int>(dimpy);
-            auto &bufpx = out_value;
-            int *ptrpx = bufpx.data();
+            auto out_value = py::array(py::buffer_info(
+                nullptr, sizeof(int), py::format_descriptor<int>::value, 1,
+                {dimpy}, {sizeof(int)}));
+            auto bufpx = out_value.request();
+            int *ptrpx = (int *)bufpx.ptr;
 
-            auto off = empty_array<int>(len + 1);
-            auto &bufoff = off;
-            int *ptroff = bufoff.data();
+            auto off = py::array(py::buffer_info(
+                nullptr, sizeof(int), py::format_descriptor<int>::value, 1,
+                {len + 1}, {sizeof(int)}));
+            auto bufoff = off.request();
+            int *ptroff = (int *)bufoff.ptr;
 
             size_t idxe = 0;
             *ptroff = 0;
@@ -1312,21 +1461,22 @@ NB_MODULE(_ext, m) {
       )pbdoc")
       .def(
           "to_numpy_has_parents",
-          [](const output_wrapper ow, nb::handle pxi, nb::handle pyi,
-             nb::handle pzi, nb::handle Ei) {
-            auto infopx = forcecast<double>(pxi);
-            auto infopy = forcecast<double>(
-                pyi); // requesting buffer information of the input
-            auto infopz = forcecast<double>(pzi);
-            auto infoE = forcecast<double>(Ei);
+          [](const output_wrapper ow, array_d pxi, array_d pyi, array_d pzi,
+             array_d Ei) {
+            py::buffer_info infopx = pxi.request();
+            py::buffer_info infopy =
+                pyi.request(); // requesting buffer information of the input
+            py::buffer_info infopz = pzi.request();
+            py::buffer_info infoE = Ei.request();
 
-            auto pxptr = infopx.data();
-            auto pyptr = infopy.data(); // pointer to the initial value
-            auto pzptr = infopz.data();
-            auto Eptr = infoE.data();
+            auto pxptr = static_cast<double *>(infopx.ptr);
+            auto pyptr = static_cast<double *>(
+                infopy.ptr); // pointer to the initial value
+            auto pzptr = static_cast<double *>(infopz.ptr);
+            auto Eptr = static_cast<double *>(infoE.ptr);
 
-            int dimpx = infopx.shape(0);
-            int dimpy = infopy.shape(0);
+            int dimpx = infopx.shape[0];
+            int dimpy = infopy.shape[0];
             auto css = ow.cse;
             int64_t len = css.size();
             // Don't specify the size if using push_back.
@@ -1354,13 +1504,17 @@ NB_MODULE(_ext, m) {
               }
               indices.push_back(got->second);
             }
-            auto out_value = empty_array<bool>(dimpy);
-            auto &bufpx = out_value;
-            bool *ptrpx = bufpx.data();
+            auto out_value = py::array(py::buffer_info(
+                nullptr, sizeof(bool), py::format_descriptor<bool>::value, 1,
+                {dimpy}, {sizeof(bool)}));
+            auto bufpx = out_value.request();
+            bool *ptrpx = (bool *)bufpx.ptr;
 
-            auto off = empty_array<int>(len + 1);
-            auto &bufoff = off;
-            int *ptroff = bufoff.data();
+            auto off = py::array(py::buffer_info(
+                nullptr, sizeof(int), py::format_descriptor<int>::value, 1,
+                {len + 1}, {sizeof(int)}));
+            auto bufoff = off.request();
+            int *ptroff = (int *)bufoff.ptr;
 
             size_t idxe = 0;
             *ptroff = 0;
@@ -1386,21 +1540,22 @@ NB_MODULE(_ext, m) {
       )pbdoc")
       .def(
           "to_numpy_has_child",
-          [](const output_wrapper ow, nb::handle pxi, nb::handle pyi,
-             nb::handle pzi, nb::handle Ei) {
-            auto infopx = forcecast<double>(pxi);
-            auto infopy = forcecast<double>(
-                pyi); // requesting buffer information of the input
-            auto infopz = forcecast<double>(pzi);
-            auto infoE = forcecast<double>(Ei);
+          [](const output_wrapper ow, array_d pxi, array_d pyi, array_d pzi,
+             array_d Ei) {
+            py::buffer_info infopx = pxi.request();
+            py::buffer_info infopy =
+                pyi.request(); // requesting buffer information of the input
+            py::buffer_info infopz = pzi.request();
+            py::buffer_info infoE = Ei.request();
 
-            auto pxptr = infopx.data();
-            auto pyptr = infopy.data(); // pointer to the initial value
-            auto pzptr = infopz.data();
-            auto Eptr = infoE.data();
+            auto pxptr = static_cast<double *>(infopx.ptr);
+            auto pyptr = static_cast<double *>(
+                infopy.ptr); // pointer to the initial value
+            auto pzptr = static_cast<double *>(infopz.ptr);
+            auto Eptr = static_cast<double *>(infoE.ptr);
 
-            int dimpx = infopx.shape(0);
-            int dimpy = infopy.shape(0);
+            int dimpx = infopx.shape[0];
+            int dimpy = infopy.shape[0];
             auto css = ow.cse;
             int64_t len = css.size();
             // Don't specify the size if using push_back.
@@ -1428,13 +1583,17 @@ NB_MODULE(_ext, m) {
               }
               indices.push_back(got->second);
             }
-            auto out_value = empty_array<bool>(dimpy);
-            auto &bufpx = out_value;
-            bool *ptrpx = bufpx.data();
+            auto out_value = py::array(py::buffer_info(
+                nullptr, sizeof(bool), py::format_descriptor<bool>::value, 1,
+                {dimpy}, {sizeof(bool)}));
+            auto bufpx = out_value.request();
+            bool *ptrpx = (bool *)bufpx.ptr;
 
-            auto off = empty_array<int>(len + 1);
-            auto &bufoff = off;
-            int *ptroff = bufoff.data();
+            auto off = py::array(py::buffer_info(
+                nullptr, sizeof(int), py::format_descriptor<int>::value, 1,
+                {len + 1}, {sizeof(int)}));
+            auto bufoff = off.request();
+            int *ptroff = (int *)bufoff.ptr;
 
             size_t idxe = 0;
             *ptroff = 0;
@@ -1459,21 +1618,23 @@ NB_MODULE(_ext, m) {
       )pbdoc")
       .def(
           "to_numpy_jet_scale_for_algorithm",
-          [](const output_wrapper ow, nb::handle pxi, nb::handle pyi,
-             nb::handle pzi, nb::handle Ei) {
-            auto infopx = forcecast<double>(pxi);
-            auto infopy = forcecast<double>(
-                pyi); // requesting buffer information of the input
-            auto infopz = forcecast<double>(pzi);
-            auto infoE = forcecast<double>(Ei);
+          [](const output_wrapper ow,
+             py::array_t<double, py::array::c_style | py::array::forcecast> pxi,
+             array_d pyi, array_d pzi, array_d Ei) {
+            py::buffer_info infopx = pxi.request();
+            py::buffer_info infopy =
+                pyi.request(); // requesting buffer information of the input
+            py::buffer_info infopz = pzi.request();
+            py::buffer_info infoE = Ei.request();
 
-            auto pxptr = infopx.data();
-            auto pyptr = infopy.data(); // pointer to the initial value
-            auto pzptr = infopz.data();
-            auto Eptr = infoE.data();
+            auto pxptr = static_cast<double *>(infopx.ptr);
+            auto pyptr = static_cast<double *>(
+                infopy.ptr); // pointer to the initial value
+            auto pzptr = static_cast<double *>(infopz.ptr);
+            auto Eptr = static_cast<double *>(infoE.ptr);
 
-            int dimpx = infopx.shape(0);
-            int dimpy = infopy.shape(0);
+            int dimpx = infopx.shape[0];
+            int dimpy = infopy.shape[0];
             auto css = ow.cse;
             int64_t len = css.size();
             // Don't specify the size if using push_back.
@@ -1501,13 +1662,17 @@ NB_MODULE(_ext, m) {
               }
               indices.push_back(got->second);
             }
-            auto out_value = empty_array<double>(dimpy);
-            auto &bufpx = out_value;
-            double *ptrpx = bufpx.data();
+            auto out_value = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {dimpy}, {sizeof(double)}));
+            auto bufpx = out_value.request();
+            double *ptrpx = (double *)bufpx.ptr;
 
-            auto off = empty_array<int>(len + 1);
-            auto &bufoff = off;
-            int *ptroff = bufoff.data();
+            auto off = py::array(py::buffer_info(
+                nullptr, sizeof(int), py::format_descriptor<int>::value, 1,
+                {len + 1}, {sizeof(int)}));
+            auto bufoff = off.request();
+            int *ptroff = (int *)bufoff.ptr;
 
             size_t idxe = 0;
             *ptroff = 0;
@@ -1539,12 +1704,16 @@ NB_MODULE(_ext, m) {
 
               jk += css[i]->unique_history_order().size();
             }
-            auto parid = empty_array<int>(jk);
-            auto &bufparid = parid;
-            int *ptrid = bufparid.data();
-            auto eventoffsets = empty_array<int>(len + 1);
-            auto &bufeventoffsets = eventoffsets;
-            int *ptreventoffsets = bufeventoffsets.data();
+            auto parid = py::array(py::buffer_info(
+                nullptr, sizeof(int), py::format_descriptor<int>::value, 1,
+                {jk}, {sizeof(int)}));
+            auto bufparid = parid.request();
+            int *ptrid = (int *)bufparid.ptr;
+            auto eventoffsets = py::array(py::buffer_info(
+                nullptr, sizeof(int), py::format_descriptor<int>::value, 1,
+                {len + 1}, {sizeof(int)}));
+            auto bufeventoffsets = eventoffsets.request();
+            int *ptreventoffsets = (int *)bufeventoffsets.ptr;
             size_t eventidx = 0;
             ptreventoffsets[eventidx] = 0;
             eventidx++;
@@ -1575,13 +1744,17 @@ NB_MODULE(_ext, m) {
             auto css = ow.cse;
             int64_t len = css.size();
 
-            auto parid = empty_array<int>(len);
-            auto &bufparid = parid;
-            int *ptrid = bufparid.data();
+            auto parid = py::array(py::buffer_info(
+                nullptr, sizeof(int), py::format_descriptor<int>::value, 1,
+                {len}, {sizeof(int)}));
+            auto bufparid = parid.request();
+            int *ptrid = (int *)bufparid.ptr;
 
-            auto eventoffsets = empty_array<int>(len);
-            auto &bufeventoffsets = eventoffsets;
-            int *ptreventoffsets = bufeventoffsets.data();
+            auto eventoffsets = py::array(py::buffer_info(
+                nullptr, sizeof(int), py::format_descriptor<int>::value, 1,
+                {len}, {sizeof(int)}));
+            auto bufeventoffsets = eventoffsets.request();
+            int *ptreventoffsets = (int *)bufeventoffsets.ptr;
             size_t eventidx = 0;
             size_t idxh = 0;
             auto eventprev = 0;
@@ -1608,13 +1781,17 @@ NB_MODULE(_ext, m) {
             auto css = ow.cse;
             int64_t len = css.size();
 
-            auto parid = empty_array<int>(len);
-            auto &bufparid = parid;
-            int *ptrid = bufparid.data();
+            auto parid = py::array(py::buffer_info(
+                nullptr, sizeof(int), py::format_descriptor<int>::value, 1,
+                {len}, {sizeof(int)}));
+            auto bufparid = parid.request();
+            int *ptrid = (int *)bufparid.ptr;
 
-            auto eventoffsets = empty_array<int>(len);
-            auto &bufeventoffsets = eventoffsets;
-            int *ptreventoffsets = bufeventoffsets.data();
+            auto eventoffsets = py::array(py::buffer_info(
+                nullptr, sizeof(int), py::format_descriptor<int>::value, 1,
+                {len}, {sizeof(int)}));
+            auto bufeventoffsets = eventoffsets.request();
+            int *ptreventoffsets = (int *)bufeventoffsets.ptr;
             size_t eventidx = 0;
             size_t idxh = 0;
             auto eventprev = 0;
@@ -1751,19 +1928,30 @@ NB_MODULE(_ext, m) {
               }
             }
 
-            auto consts_px = to_array(consts_groomed_px);
-            auto consts_py = to_array(consts_groomed_py);
-            auto consts_pz = to_array(consts_groomed_pz);
-            auto consts_E = to_array(consts_groomed_E);
-            auto eventsize = to_array(nconstituents);
-            auto jet_pt = to_array(jet_groomed_pt);
-            auto jet_eta = to_array(jet_groomed_eta);
-            auto jet_phi = to_array(jet_groomed_phi);
-            auto jet_m = to_array(jet_groomed_m);
-            auto jet_E = to_array(jet_groomed_E);
-            auto jet_pz = to_array(jet_groomed_pz);
-            auto jet_delta_R = to_array(jet_groomed_delta_R);
-            auto jet_symmetry = to_array(jet_groomed_symmetry);
+            auto consts_px =
+                py::array(consts_groomed_px.size(), consts_groomed_px.data());
+            auto consts_py =
+                py::array(consts_groomed_py.size(), consts_groomed_py.data());
+            auto consts_pz =
+                py::array(consts_groomed_pz.size(), consts_groomed_pz.data());
+            auto consts_E =
+                py::array(consts_groomed_E.size(), consts_groomed_E.data());
+            auto eventsize =
+                py::array(nconstituents.size(), nconstituents.data());
+            auto jet_pt =
+                py::array(jet_groomed_pt.size(), jet_groomed_pt.data());
+            auto jet_eta =
+                py::array(jet_groomed_eta.size(), jet_groomed_eta.data());
+            auto jet_phi =
+                py::array(jet_groomed_phi.size(), jet_groomed_phi.data());
+            auto jet_m = py::array(jet_groomed_m.size(), jet_groomed_m.data());
+            auto jet_E = py::array(jet_groomed_E.size(), jet_groomed_E.data());
+            auto jet_pz =
+                py::array(jet_groomed_pz.size(), jet_groomed_pz.data());
+            auto jet_delta_R = py::array(jet_groomed_delta_R.size(),
+                                         jet_groomed_delta_R.data());
+            auto jet_symmetry = py::array(jet_groomed_symmetry.size(),
+                                          jet_groomed_symmetry.data());
 
             return std::make_tuple(consts_px, consts_py, consts_pz, consts_E,
                                    eventsize, jet_pt, jet_eta, jet_phi, jet_m,
@@ -1876,7 +2064,7 @@ NB_MODULE(_ext, m) {
               }
             }
 
-            auto ECF = to_array(ECF_vec);
+            auto ECF = py::array(ECF_vec.size(), ECF_vec.data());
 
             return ECF;
           },
@@ -1908,17 +2096,21 @@ NB_MODULE(_ext, m) {
             std::vector<double> Delta_vec;
             std::vector<double> kt_vec;
 
-            auto eventoffsets = empty_array<int>(len + 1);
-            auto &bufeventoffsets = eventoffsets;
-            int *ptreventoffsets = bufeventoffsets.data();
+            auto eventoffsets = py::array(py::buffer_info(
+                nullptr, sizeof(int), py::format_descriptor<int>::value, 1,
+                {len + 1}, {sizeof(int)}));
+            auto bufeventoffsets = eventoffsets.request();
+            int *ptreventoffsets = (int *)bufeventoffsets.ptr;
             size_t eventidx = 0;
 
             ptreventoffsets[eventidx] = 0;
             eventidx++;
 
-            auto jetoffsets = empty_array<int>(jk);
-            auto &bufjetoffsets = jetoffsets;
-            int *ptrjetoffsets = bufjetoffsets.data();
+            auto jetoffsets = py::array(py::buffer_info(
+                nullptr, sizeof(int), py::format_descriptor<int>::value, 1,
+                {jk}, {sizeof(int)}));
+            auto bufjetoffsets = jetoffsets.request();
+            int *ptrjetoffsets = (int *)bufjetoffsets.ptr;
             size_t jetidx = 0;
 
             ptrjetoffsets[jetidx] = 0;
@@ -1948,8 +2140,8 @@ NB_MODULE(_ext, m) {
               eventidx++;
             }
 
-            auto Deltas = to_array(Delta_vec);
-            auto kts = to_array(kt_vec);
+            auto Deltas = py::array(Delta_vec.size(), Delta_vec.data());
+            auto kts = py::array(kt_vec.size(), kt_vec.data());
 
             return std::make_tuple(jetoffsets, Deltas, kts, eventoffsets);
           },
@@ -1970,25 +2162,35 @@ NB_MODULE(_ext, m) {
             for (int i = 0; i < len; i++) {
               jk += css[i]->unclustered_particles().size();
             }
-            auto px = empty_array<double>(jk);
-            auto &bufpx = px;
-            double *ptrpx = bufpx.data();
+            auto px = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {jk}, {sizeof(double)}));
+            auto bufpx = px.request();
+            double *ptrpx = (double *)bufpx.ptr;
 
-            auto py = empty_array<double>(jk);
-            auto &bufpy = py;
-            double *ptrpy = bufpy.data();
+            auto py = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {jk}, {sizeof(double)}));
+            auto bufpy = py.request();
+            double *ptrpy = (double *)bufpy.ptr;
 
-            auto pz = empty_array<double>(jk);
-            auto &bufpz = pz;
-            double *ptrpz = bufpz.data();
+            auto pz = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {jk}, {sizeof(double)}));
+            auto bufpz = pz.request();
+            double *ptrpz = (double *)bufpz.ptr;
 
-            auto E = empty_array<double>(jk);
-            auto &bufE = E;
-            double *ptrE = bufE.data();
+            auto E = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {jk}, {sizeof(double)}));
+            auto bufE = E.request();
+            double *ptrE = (double *)bufE.ptr;
 
-            auto off = empty_array<int>(len + 1);
-            auto &bufoff = off;
-            int *ptroff = bufoff.data();
+            auto off = py::array(py::buffer_info(
+                nullptr, sizeof(int), py::format_descriptor<int>::value, 1,
+                {len + 1}, {sizeof(int)}));
+            auto bufoff = off.request();
+            int *ptroff = (int *)bufoff.ptr;
             size_t idxe = 0;
             *ptroff = 0;
             ptroff++;
@@ -2023,25 +2225,35 @@ NB_MODULE(_ext, m) {
             for (int i = 0; i < len; i++) {
               jk += css[i]->childless_pseudojets().size();
             }
-            auto px = empty_array<double>(jk);
-            auto &bufpx = px;
-            double *ptrpx = bufpx.data();
+            auto px = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {jk}, {sizeof(double)}));
+            auto bufpx = px.request();
+            double *ptrpx = (double *)bufpx.ptr;
 
-            auto py = empty_array<double>(jk);
-            auto &bufpy = py;
-            double *ptrpy = bufpy.data();
+            auto py = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {jk}, {sizeof(double)}));
+            auto bufpy = py.request();
+            double *ptrpy = (double *)bufpy.ptr;
 
-            auto pz = empty_array<double>(jk);
-            auto &bufpz = pz;
-            double *ptrpz = bufpz.data();
+            auto pz = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {jk}, {sizeof(double)}));
+            auto bufpz = pz.request();
+            double *ptrpz = (double *)bufpz.ptr;
 
-            auto E = empty_array<double>(jk);
-            auto &bufE = E;
-            double *ptrE = bufE.data();
+            auto E = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {jk}, {sizeof(double)}));
+            auto bufE = E.request();
+            double *ptrE = (double *)bufE.ptr;
 
-            auto off = empty_array<int>(len + 1);
-            auto &bufoff = off;
-            int *ptroff = bufoff.data();
+            auto off = py::array(py::buffer_info(
+                nullptr, sizeof(int), py::format_descriptor<int>::value, 1,
+                {len + 1}, {sizeof(int)}));
+            auto bufoff = off.request();
+            int *ptroff = (int *)bufoff.ptr;
             size_t idxe = 0;
             *ptroff = 0;
             ptroff++;
@@ -2076,25 +2288,35 @@ NB_MODULE(_ext, m) {
             for (int i = 0; i < len; i++) {
               jk += css[i]->jets().size();
             }
-            auto px = empty_array<double>(jk);
-            auto &bufpx = px;
-            double *ptrpx = bufpx.data();
+            auto px = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {jk}, {sizeof(double)}));
+            auto bufpx = px.request();
+            double *ptrpx = (double *)bufpx.ptr;
 
-            auto py = empty_array<double>(jk);
-            auto &bufpy = py;
-            double *ptrpy = bufpy.data();
+            auto py = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {jk}, {sizeof(double)}));
+            auto bufpy = py.request();
+            double *ptrpy = (double *)bufpy.ptr;
 
-            auto pz = empty_array<double>(jk);
-            auto &bufpz = pz;
-            double *ptrpz = bufpz.data();
+            auto pz = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {jk}, {sizeof(double)}));
+            auto bufpz = pz.request();
+            double *ptrpz = (double *)bufpz.ptr;
 
-            auto E = empty_array<double>(jk);
-            auto &bufE = E;
-            double *ptrE = bufE.data();
+            auto E = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {jk}, {sizeof(double)}));
+            auto bufE = E.request();
+            double *ptrE = (double *)bufE.ptr;
 
-            auto off = empty_array<int>(len + 1);
-            auto &bufoff = off;
-            int *ptroff = bufoff.data();
+            auto off = py::array(py::buffer_info(
+                nullptr, sizeof(int), py::format_descriptor<int>::value, 1,
+                {len + 1}, {sizeof(int)}));
+            auto bufoff = off.request();
+            int *ptroff = (int *)bufoff.ptr;
             size_t idxe = 0;
             *ptroff = 0;
             ptroff++;
@@ -2121,20 +2343,21 @@ NB_MODULE(_ext, m) {
       )pbdoc")
       .def(
           "to_numpy_get_parents",
-          [](const output_wrapper ow, nb::handle pxi, nb::handle pyi,
-             nb::handle pzi, nb::handle Ei) {
-            auto infopx = forcecast<double>(pxi);
-            auto infopy = forcecast<double>(
-                pyi); // requesting buffer information of the input
-            auto infopz = forcecast<double>(pzi);
-            auto infoE = forcecast<double>(Ei);
+          [](const output_wrapper ow, array_d pxi, array_d pyi, array_d pzi,
+             array_d Ei) {
+            py::buffer_info infopx = pxi.request();
+            py::buffer_info infopy =
+                pyi.request(); // requesting buffer information of the input
+            py::buffer_info infopz = pzi.request();
+            py::buffer_info infoE = Ei.request();
 
-            auto pxptr = infopx.data();
-            auto pyptr = infopy.data(); // pointer to the initial value
-            auto pzptr = infopz.data();
-            auto Eptr = infoE.data();
+            auto pxptr = static_cast<double *>(infopx.ptr);
+            auto pyptr = static_cast<double *>(
+                infopy.ptr); // pointer to the initial value
+            auto pzptr = static_cast<double *>(infopz.ptr);
+            auto Eptr = static_cast<double *>(infoE.ptr);
 
-            int dimpx = infopx.shape(0);
+            int dimpx = infopx.shape[0];
             auto css = ow.cse;
             int64_t len = css.size();
             // Don't specify the size if using push_back.
@@ -2174,25 +2397,35 @@ NB_MODULE(_ext, m) {
                 jk += 2;
               }
             }
-            auto px = empty_array<double>(jk);
-            auto &bufpx = px;
-            double *ptrpx = bufpx.data();
+            auto px = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {jk}, {sizeof(double)}));
+            auto bufpx = px.request();
+            double *ptrpx = (double *)bufpx.ptr;
 
-            auto py = empty_array<double>(jk);
-            auto &bufpy = py;
-            double *ptrpy = bufpy.data();
+            auto py = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {jk}, {sizeof(double)}));
+            auto bufpy = py.request();
+            double *ptrpy = (double *)bufpy.ptr;
 
-            auto pz = empty_array<double>(jk);
-            auto &bufpz = pz;
-            double *ptrpz = bufpz.data();
+            auto pz = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {jk}, {sizeof(double)}));
+            auto bufpz = pz.request();
+            double *ptrpz = (double *)bufpz.ptr;
 
-            auto E = empty_array<double>(jk);
-            auto &bufE = E;
-            double *ptrE = bufE.data();
+            auto E = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {jk}, {sizeof(double)}));
+            auto bufE = E.request();
+            double *ptrE = (double *)bufE.ptr;
 
-            auto off = empty_array<int>(len + 1);
-            auto &bufoff = off;
-            int *ptroff = bufoff.data();
+            auto off = py::array(py::buffer_info(
+                nullptr, sizeof(int), py::format_descriptor<int>::value, 1,
+                {len + 1}, {sizeof(int)}));
+            auto bufoff = off.request();
+            int *ptroff = (int *)bufoff.ptr;
             size_t idxe = 0;
             *ptroff = 0;
             ptroff++;
@@ -2229,20 +2462,21 @@ NB_MODULE(_ext, m) {
       )pbdoc")
       .def(
           "to_numpy_get_child",
-          [](const output_wrapper ow, nb::handle pxi, nb::handle pyi,
-             nb::handle pzi, nb::handle Ei) {
-            auto infopx = forcecast<double>(pxi);
-            auto infopy = forcecast<double>(
-                pyi); // requesting buffer information of the input
-            auto infopz = forcecast<double>(pzi);
-            auto infoE = forcecast<double>(Ei);
+          [](const output_wrapper ow, array_d pxi, array_d pyi, array_d pzi,
+             array_d Ei) {
+            py::buffer_info infopx = pxi.request();
+            py::buffer_info infopy =
+                pyi.request(); // requesting buffer information of the input
+            py::buffer_info infopz = pzi.request();
+            py::buffer_info infoE = Ei.request();
 
-            auto pxptr = infopx.data();
-            auto pyptr = infopy.data(); // pointer to the initial value
-            auto pzptr = infopz.data();
-            auto Eptr = infoE.data();
+            auto pxptr = static_cast<double *>(infopx.ptr);
+            auto pyptr = static_cast<double *>(
+                infopy.ptr); // pointer to the initial value
+            auto pzptr = static_cast<double *>(infopz.ptr);
+            auto Eptr = static_cast<double *>(infoE.ptr);
 
-            int dimpx = infopx.shape(0);
+            int dimpx = infopx.shape[0];
             auto css = ow.cse;
             int64_t len = css.size();
             // Don't specify the size if using push_back.
@@ -2281,25 +2515,35 @@ NB_MODULE(_ext, m) {
                 jk += 1;
               }
             }
-            auto px = empty_array<double>(jk);
-            auto &bufpx = px;
-            double *ptrpx = bufpx.data();
+            auto px = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {jk}, {sizeof(double)}));
+            auto bufpx = px.request();
+            double *ptrpx = (double *)bufpx.ptr;
 
-            auto py = empty_array<double>(jk);
-            auto &bufpy = py;
-            double *ptrpy = bufpy.data();
+            auto py = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {jk}, {sizeof(double)}));
+            auto bufpy = py.request();
+            double *ptrpy = (double *)bufpy.ptr;
 
-            auto pz = empty_array<double>(jk);
-            auto &bufpz = pz;
-            double *ptrpz = bufpz.data();
+            auto pz = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {jk}, {sizeof(double)}));
+            auto bufpz = pz.request();
+            double *ptrpz = (double *)bufpz.ptr;
 
-            auto E = empty_array<double>(jk);
-            auto &bufE = E;
-            double *ptrE = bufE.data();
+            auto E = py::array(py::buffer_info(
+                nullptr, sizeof(double), py::format_descriptor<double>::value,
+                1, {jk}, {sizeof(double)}));
+            auto bufE = E.request();
+            double *ptrE = (double *)bufE.ptr;
 
-            auto off = empty_array<int>(len + 1);
-            auto &bufoff = off;
-            int *ptroff = bufoff.data();
+            auto off = py::array(py::buffer_info(
+                nullptr, sizeof(int), py::format_descriptor<int>::value, 1,
+                {len + 1}, {sizeof(int)}));
+            auto bufoff = off.request();
+            int *ptroff = (int *)bufoff.ptr;
             size_t idxe = 0;
             *ptroff = 0;
             ptroff++;
@@ -2335,24 +2579,21 @@ NB_MODULE(_ext, m) {
              const std::vector<unsigned int> &njets, const double beta,
              const double R0, const double Rcutoff, const int nPass,
              const double akAxesR0) {
-            auto maybe_measdef =
-                njettiness::measure_def_names_to_enum.find(measure_definition);
             const auto measdefenum =
-                maybe_measdef == njettiness::measure_def_names_to_enum.end()
-                    ? njettiness::NormalizedMeasure
-                    : maybe_measdef->second;
-
-            auto maybe_axesdef =
-                njettiness::axis_def_names_to_enum.find(axes_definition);
+                njettiness::from_name(njettiness::measure_def_names_to_enum,
+                                      njettiness::unsupported_measures,
+                                      measure_definition, "measure_definition");
             const auto axesdefenum =
-                maybe_axesdef == njettiness::axis_def_names_to_enum.end()
-                    ? njettiness::KT_Axes
-                    : maybe_axesdef->second;
+                njettiness::from_name(njettiness::axis_def_names_to_enum,
+                                      njettiness::unsupported_axes,
+                                      axes_definition, "axes_definition");
 
             // Get the measure definition
             fastjet::contrib::NormalizedMeasure normalizedMeasure(beta, R0);
             fastjet::contrib::UnnormalizedMeasure unnormalizedMeasure(beta);
-            fastjet::contrib::OriginalGeometricMeasure geometricMeasure(beta);
+            // OriginalGeometricMeasure takes only a jet radius R, not beta
+            fastjet::contrib::OriginalGeometricMeasure geometricMeasure(
+                Rcutoff);
             fastjet::contrib::NormalizedCutoffMeasure normalizedCutoffMeasure(
                 beta, R0, Rcutoff);
             fastjet::contrib::UnnormalizedCutoffMeasure
@@ -2442,19 +2683,29 @@ NB_MODULE(_ext, m) {
               }
             }
 
-            auto taus_out = to_array(taus, njets.size());
+            auto taus_out = py::array(taus.size(), taus.data());
+            taus_out.resize({taus.size() / njets.size(), njets.size()});
 
             return std::make_tuple(taus_out);
           },
           R"pbdoc(
-        Calculates njettiness values from inputs and converts them to numpy arrays.
+        Calculates N-subjettiness values tau_N of each event's particles and converts them to numpy arrays.
         Args:
-          None.
+          measure_definition: NormalizedMeasure, UnnormalizedMeasure, OriginalGeometricMeasure, NormalizedCutoffMeasure or UnnormalizedCutoffMeasure.
+          axes_definition: KT_Axes, CA_Axes, AntiKT_Axes, WTA_KT_Axes, WTA_CA_Axes, their OnePass_ variants, or MultiPass_Axes.
+          njets: the values of N to compute tau_N for.
+          beta: angular exponent of the Normalized/Unnormalized(Cutoff) measures.
+          R0: characteristic jet radius of the Normalized(Cutoff) measures.
+          Rcutoff: cutoff radius of the Cutoff measures; the jet radius R of OriginalGeometricMeasure.
+          nPass: number of passes for MultiPass_Axes.
+          akAxesR0: jet radius of the (OnePass_)AntiKT_Axes.
         Returns:
-          the <njets>-tuple of njettiness values for all found jets, and their offsets
+          a tuple holding one array of shape (number of events, len(njets)) of tau_N values.
+        Raises:
+          ValueError: for an unknown or unsupported measure or axes definition.
       )pbdoc");
-  nb::class_<ClusterSequence>(m, "ClusterSequence")
-      .def(nb::init<const std::vector<PseudoJet> &, const JetDefinition &,
+  py::class_<ClusterSequence>(m, "ClusterSequence")
+      .def(py::init<const std::vector<PseudoJet> &, const JetDefinition &,
                     const bool &>(),
            "pseudojets"_a, "jet_definition"_a,
            "write_out_combinations"_a = false,

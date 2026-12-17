@@ -426,6 +426,42 @@ class ClusterSequence:  # The super class
         """
         raise AssertionError()
 
+    def njettiness(
+        self,
+        measure_definition: str = "NormalizedMeasure",
+        axes_definition: str = "OnePass_KT_Axes",
+        njets=(1, 2, 3, 4),
+        beta: float = 1.0,
+        R0: float = 0.8,
+        Rcutoff: float | None = None,
+        nPass: int | None = None,
+        akAxesR0: float | None = None,
+    ) -> ak.Array:
+        """Returns the N-subjettiness values tau_N of the input particles, using fjcontrib's Nsubjettiness.
+
+        Args:
+            measure_definition (str): "NormalizedMeasure" (beta, R0), "UnnormalizedMeasure" (beta),
+                "OriginalGeometricMeasure" (Rcutoff), "NormalizedCutoffMeasure" (beta, R0, Rcutoff)
+                or "UnnormalizedCutoffMeasure" (beta, Rcutoff).
+            axes_definition (str): "KT_Axes", "CA_Axes", "AntiKT_Axes" (akAxesR0), "WTA_KT_Axes",
+                "WTA_CA_Axes", their "OnePass_" variants, or "MultiPass_Axes" (nPass).
+            njets (int or list of int): The values of N to compute tau_N for.
+            beta (float): The angular exponent of the Normalized and Unnormalized measures.
+            R0 (float): The characteristic jet radius of the Normalized measures.
+            Rcutoff (float): The cutoff radius of the Cutoff measures, and the jet radius R of
+                "OriginalGeometricMeasure", which requires it. Default: no cutoff.
+            nPass (int): The number of passes of "MultiPass_Axes".
+            akAxesR0 (float): The jet radius of "AntiKT_Axes" and "OnePass_AntiKT_Axes", which require it.
+
+        Returns:
+            awkward.highlevel.Array: tau_N for each requested N.
+
+        Raises:
+            ValueError: For an unknown or unsupported measure_definition or axes_definition,
+                for "OriginalGeometricMeasure" without Rcutoff, or for the AntiKT axes without akAxesR0.
+        """
+        raise AssertionError()
+
     def exclusive_jets_energy_correlator(
         self,
         njets: int = 1,
