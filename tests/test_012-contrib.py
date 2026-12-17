@@ -293,6 +293,12 @@ def test_errors():
         contrib.SoftDrop(0.0, 0.1, symmetry_measure="z")
     with pytest.raises(ValueError, match="measure"):
         contrib.EnergyCorrelatorN2(1.0, measure="pt")
+    with pytest.raises(ValueError, match="recursion_choice"):
+        contrib.SoftDrop(0.0, 0.1, recursion_choice="larger")
+    with pytest.raises(ValueError, match="strategy"):
+        contrib.EnergyCorrelatorN2(1.0, strategy="fast")
+    with pytest.raises(ValueError, match="measure_type"):
+        contrib.NormalizedMeasure(1.0, 0.8, measure_type="pt")
     with pytest.raises(ValueError, match="N must be"):
         contrib.Nsubjettiness(0, AXES, MEASURE)
     with pytest.raises(ValueError, match="N must be"):

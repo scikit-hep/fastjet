@@ -142,11 +142,6 @@ def _is_constituent(node) -> bool:
     return node.is_record and not _holds_records_list(node)
 
 
-def _is_jet_list(layout: ak.contents.Content) -> bool:
-    """True for a list node whose items are constituent records."""
-    return layout.is_list and _is_constituent(layout.content)
-
-
 class _Jets:
     """The jets of one list node, flattened for the C++ entry points."""
 
@@ -179,8 +174,14 @@ class _Jets:
 class _Callable:
     """Base for contrib objects that are applied to jets."""
 
-    def _per_jets(self, jets: _Jets) -> ak.contents.Content:
+    def _evaluate(self, *jets: np.ndarray) -> np.ndarray:
         raise NotImplementedError
+
+    def _per_jets(self, jets: _Jets) -> ak.contents.Content:
+        """One number per jet; NaN for jets without constituents."""
+        if jets.is_typetracer:
+            return jets.per_jet_placeholder().layout
+        return ak.contents.NumpyArray(self._evaluate(*jets.args))
 
     def __call__(self, jets):
         """Apply to every jet in ``jets``; see the module docstring for the layout."""
@@ -207,7 +208,7 @@ class _Callable:
 
         def action(layout, **kwargs):
             nonlocal found
-            if _is_jet_list(layout):
+            if layout.is_list and _is_constituent(layout.content):
                 found = True
                 return self._per_jets(_Jets(layout, jets.behavior, jets.attrs))
             return None
@@ -216,21 +217,6 @@ class _Callable:
         if not found:
             raise TypeError(f"no lists of jet constituents found: {_NEEDS_MOMENTA}")
         return out
-
-
-class _JetFunction(_Callable):
-    """Computes one number per jet, like fastjet::FunctionOfPseudoJet<double>.
-
-    Jets without constituents give NaN.
-    """
-
-    def _evaluate(self, *jets: np.ndarray) -> np.ndarray:
-        raise NotImplementedError
-
-    def _per_jets(self, jets: _Jets) -> ak.contents.Content:
-        if jets.is_typetracer:
-            return jets.per_jet_placeholder().layout
-        return ak.contents.NumpyArray(self._evaluate(*jets.args))
 
 
 # ---------------------------------------------------------------------------
@@ -245,6 +231,8 @@ class _Spec:
         for f in dataclasses.fields(self):
             if f.type == "int":
                 _check_int(f.name, getattr(self, f.name), f.metadata.get("min", 0))
+            if "choices" in f.metadata:
+                _check_choice(f.name, getattr(self, f.name), f.metadata["choices"])
 
     def _positional_values(self) -> list[Any]:
         """Constructor arguments in C++ order, dropping trailing defaults."""
@@ -461,10 +449,9 @@ class MeasureDefinition(_Spec):
 @dataclass(frozen=True, repr=False)
 class _DefaultMeasure(MeasureDefinition):
     _: KW_ONLY
-    measure_type: str = "pt_R"
-
-    def __post_init__(self) -> None:
-        _check_choice("measure_type", self.measure_type, _DEFAULT_MEASURE_TYPES)
+    measure_type: str = dataclasses.field(
+        default="pt_R", metadata={"choices": _DEFAULT_MEASURE_TYPES}
+    )
 
 
 @dataclass(frozen=True, repr=False)
@@ -542,30 +529,21 @@ class XConeMeasure(MeasureDefinition):
 # N-subjettiness
 
 
-def _nsubjettiness_args(axes: AxesDefinition, measure: MeasureDefinition) -> tuple:
-    if not isinstance(axes, AxesDefinition):
-        raise TypeError(f"axes must be an AxesDefinition, not {type(axes).__name__}")
-    if not isinstance(measure, MeasureDefinition):
-        raise TypeError(
-            f"measure must be a MeasureDefinition, not {type(measure).__name__}"
-        )
-    return (
-        type(axes).__name__,
-        axes._positional_values(),
-        type(measure).__name__,
-        measure._positional_values(),
-        getattr(measure, "measure_type", "pt_R"),
-    )
-
-
-class _NsubjettinessBase(_JetFunction, _Spec):
+class _NsubjettinessBase(_Callable, _Spec):
     N: int
     axes: AxesDefinition
     measure: MeasureDefinition
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        _nsubjettiness_args(self.axes, self.measure)
+        if not isinstance(self.axes, AxesDefinition):
+            raise TypeError(
+                f"axes must be an AxesDefinition, not {type(self.axes).__name__}"
+            )
+        if not isinstance(self.measure, MeasureDefinition):
+            raise TypeError(
+                f"measure must be a MeasureDefinition, not {type(self.measure).__name__}"
+            )
 
     def _evaluate(self, *jets: np.ndarray) -> np.ndarray:
         # C++ computes the ratio tau_N / tau_M when M > 0
@@ -573,7 +551,11 @@ class _NsubjettinessBase(_JetFunction, _Spec):
             *jets,
             self.N,
             getattr(self, "M", 0),
-            *_nsubjettiness_args(self.axes, self.measure),
+            type(self.axes).__name__,
+            self.axes._positional_values(),
+            type(self.measure).__name__,
+            self.measure._positional_values(),
+            getattr(self.measure, "measure_type", "pt_R"),
         )
 
 
@@ -614,7 +596,7 @@ class NsubjettinessRatio(_NsubjettinessBase):
 
 
 @dataclass(frozen=True, repr=False)
-class _EnergyCorrelatorBase(_JetFunction, _Spec):
+class _EnergyCorrelatorBase(_Callable, _Spec):
     """Common keyword arguments of the energy correlators.
 
     ``measure`` is one of ``"pt_R"`` (default), ``"E_theta"`` or ``"E_inv"``;
@@ -622,13 +604,12 @@ class _EnergyCorrelatorBase(_JetFunction, _Spec):
     """
 
     _: KW_ONLY
-    measure: str = "pt_R"
-    strategy: str = "storage_array"
-
-    def __post_init__(self) -> None:
-        super().__post_init__()
-        _check_choice("measure", self.measure, ("pt_R", "E_theta", "E_inv"))
-        _check_choice("strategy", self.strategy, ("storage_array", "slow"))
+    measure: str = dataclasses.field(
+        default="pt_R", metadata={"choices": ("pt_R", "E_theta", "E_inv")}
+    )
+    strategy: str = dataclasses.field(
+        default="storage_array", metadata={"choices": ("storage_array", "slow")}
+    )
 
     def _evaluate(self, *jets: np.ndarray) -> np.ndarray:
         return fastjet._ext.contrib_energy_correlator(  # type: ignore[no-any-return]
@@ -812,52 +793,36 @@ class SoftDrop(_Callable, _Spec):
     symmetry_cut: float
     R0: float = 1.0
     _: KW_ONLY
-    symmetry_measure: str = "scalar_z"
+    symmetry_measure: str = dataclasses.field(
+        default="scalar_z",
+        metadata={"choices": ("scalar_z", "vector_z", "y", "theta_E", "cos_theta_E")},
+    )
     mu_cut: float = math.inf
-    recursion_choice: str = "larger_pt"
-
-    def __post_init__(self) -> None:
-        _check_choice(
-            "symmetry_measure",
-            self.symmetry_measure,
-            ("scalar_z", "vector_z", "y", "theta_E", "cos_theta_E"),
-        )
-        _check_choice(
-            "recursion_choice",
-            self.recursion_choice,
-            ("larger_pt", "larger_mt", "larger_m", "larger_E"),
-        )
+    recursion_choice: str = dataclasses.field(
+        default="larger_pt",
+        metadata={"choices": ("larger_pt", "larger_mt", "larger_m", "larger_E")},
+    )
 
     def _per_jets(self, jets: _Jets) -> ak.contents.Content:
+        names = ("px", "py", "pz", "E", "delta_R", "symmetry", "mu")
         if jets.is_typetracer:
-            per_jet = jets.per_jet_placeholder()
-            px = py = pz = E = delta_R = symmetry = mu = per_jet
+            fields = dict.fromkeys(names, jets.per_jet_placeholder())
             counts = jets.counts
             kept = ak.flatten(ak.local_index(jets.array, axis=1), axis=1)
         else:
-            px, py, pz, E, delta_R, symmetry, mu, counts, kept = (
-                fastjet._ext.contrib_softdrop(
-                    *jets.args,
-                    self.beta,
-                    self.symmetry_cut,
-                    self.symmetry_measure,
-                    self.R0,
-                    self.mu_cut,
-                    self.recursion_choice,
-                )
+            *values, counts, kept = fastjet._ext.contrib_softdrop(
+                *jets.args,
+                self.beta,
+                self.symmetry_cut,
+                self.symmetry_measure,
+                self.R0,
+                self.mu_cut,
+                self.recursion_choice,
             )
-        constituents = jets.array[ak.unflatten(kept, counts)]
+            fields = dict(zip(names, values))
+        fields["constituents"] = jets.array[ak.unflatten(kept, counts)]
         return ak.zip(  # type: ignore[no-any-return]
-            {
-                "px": px,
-                "py": py,
-                "pz": pz,
-                "E": E,
-                "delta_R": delta_R,
-                "symmetry": symmetry,
-                "mu": mu,
-                "constituents": constituents,
-            },
+            fields,
             depth_limit=1,
             with_name="Momentum4D",
             highlevel=False,
