@@ -444,7 +444,7 @@ class ClusterSequence:  # The super class
                 "OriginalGeometricMeasure" (Rcutoff), "NormalizedCutoffMeasure" (beta, R0, Rcutoff)
                 or "UnnormalizedCutoffMeasure" (beta, Rcutoff).
             axes_definition (str): "KT_Axes", "CA_Axes", "AntiKT_Axes" (akAxesR0), "WTA_KT_Axes",
-                "WTA_CA_Axes", their "OnePass_" variants, or "MultiPass_Axes" (nPass).
+                "WTA_CA_Axes", their ``OnePass_`` variants, or "MultiPass_Axes" (nPass).
             njets (int or list of int): The values of N to compute tau_N for.
             beta (float): The angular exponent of the Normalized and Unnormalized measures.
             R0 (float): The characteristic jet radius of the Normalized measures.
