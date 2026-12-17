@@ -12,6 +12,7 @@
 
    pseudojet
    clustersequence
+   contrib_reference
 
 .. |br| raw:: html
 
