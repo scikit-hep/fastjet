@@ -1,4 +1,5 @@
-cmake_minimum_required(VERSION 3.18...4.0)
+# 3.26: FindPython Development.SABIModule, which abi3 builds and pybind11 STABLE_ABI need.
+cmake_minimum_required(VERSION 3.26...4.0)
 
 if(NOT SKBUILD_PROJECT_VERSION)
   set(SKBUILD_PROJECT_VERSION "0.0.0")  # provided by scikit-build-core
@@ -24,7 +25,10 @@ include(FetchContent)
 
 # Before add_subdirectory so the Python targets (incl. SABIModule in abi3 builds) are visible to the SWIG module.
 find_package(Python 3.11 REQUIRED COMPONENTS Interpreter Development.Module ${SKBUILD_SABI_COMPONENT})
-find_package(nanobind CONFIG REQUIRED)
+if (SKBUILD_SABI_COMPONENT)
+  set(PYBIND11_STABLE_ABI ON)
+endif()
+find_package(pybind11 CONFIG REQUIRED)
 
 if (SKHEPFJ_USE_INSTALLED_FASTJET)
   find_package(fastjet REQUIRED)
@@ -47,7 +51,7 @@ if (TARGET fastjet_swig)
       message(FATAL_ERROR "SWIG ${SWIG_VERSION} cannot build the limited-API (abi3) module: install SWIG >= 4.3, "
                           "or build a version-specific wheel with -Cwheel.py-api=")
     endif()
-    # 3.12 is the floor nanobind's STABLE_ABI imposes on _ext, so the wheel tag holds for both modules.
+    # 3.12 is the floor pybind11's STABLE_ABI imposes on _ext, so the wheel tag holds for both modules.
     target_compile_definitions(fastjet_swig PRIVATE Py_LIMITED_API=0x030C0000)
     if (MSVC)
       set_target_properties(fastjet_swig PROPERTIES SUFFIX ".pyd")
@@ -72,8 +76,7 @@ if (SKHEPFJ_PASSTHRU_FASTJET_SWIG)
   file(WRITE ${CMAKE_INSTALL_PREFIX}/_swig.py "from ${SKHEPFJ_FASTJET_LIB_PYMODULE_NAME} import *\n")
 endif()
 
-# NB_DOMAIN keeps the catch-all exception translator private to fastjet; MUSL_DYNAMIC_LIBCPP shares libstdc++ with libfastjet.
-nanobind_add_module(_ext STABLE_ABI NB_DOMAIN fastjet MUSL_DYNAMIC_LIBCPP src/_ext.cpp)
+pybind11_add_module(_ext MODULE src/_ext.cpp)
 target_link_libraries(_ext
                       PRIVATE
                         fastjet::fastjet
