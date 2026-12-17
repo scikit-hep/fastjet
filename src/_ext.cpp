@@ -10,9 +10,18 @@
 #include <unordered_map>
 #include <vector>
 
+// pybind11 compiles this module with -fvisibility=hidden, but the FastJet
+// libraries use default visibility. Types whose virtuals are all inline
+// (fastjet::Error, SoftDrop's structure) then get a hidden type_info here that
+// macOS never matches to the libraries' copy, so catch and dynamic_cast fail.
+// Every source file of this module must include FastJet headers this way.
+#if defined(__GNUC__)
+#pragma GCC visibility push(default)
+#endif
 #include <fastjet/AreaDefinition.hh>
 #include <fastjet/ClusterSequence.hh>
 #include <fastjet/ClusterSequenceArea.hh>
+#include <fastjet/Error.hh>
 #include <fastjet/GhostedAreaSpec.hh>
 #include <fastjet/JetDefinition.hh>
 #include <fastjet/PseudoJet.hh>
@@ -20,6 +29,9 @@
 #include <fastjet/contrib/LundGenerator.hh>
 #include <fastjet/contrib/Njettiness.hh>
 #include <fastjet/contrib/SoftDrop.hh>
+#if defined(__GNUC__)
+#pragma GCC visibility pop
+#endif
 
 #include <pybind11/numpy.h>
 #include <pybind11/operators.h>
@@ -184,6 +196,19 @@ output_wrapper interfacemulti(array_d pxi, array_d pyi, array_d pzi, array_d Ei,
 
 PYBIND11_MODULE(_ext, m) {
   using namespace fastjet;
+
+  // fastjet::Error does not derive from std::exception, so pybind11 would
+  // report it as "Caught an unknown exception!"; raise its message instead.
+  py::register_exception_translator([](std::exception_ptr p) {
+    try {
+      if (p) {
+        std::rethrow_exception(p);
+      }
+    } catch (const fastjet::Error &e) {
+      PyErr_SetString(PyExc_RuntimeError, e.message().c_str());
+    }
+  });
+
   m.def("interfacemulti", &interfacemulti,
         py::return_value_policy::take_ownership);
   /// Jet algorithm definitions
