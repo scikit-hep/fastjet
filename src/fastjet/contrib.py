@@ -24,7 +24,8 @@ The input is any Awkward Array whose innermost lists each hold the constituents
 of one jet: records with ``px``, ``py``, ``pz`` and ``E``, as fields or through a
 behavior such as vector's ``Momentum4D``. Outer dimensions (events, ...) and
 missing jets are kept. Jet functions (N-subjettiness, energy correlators) give
-one number per jet; SoftDrop gives one groomed-jet record per jet. A single jet
+one number per jet; SoftDrop gives one groomed-jet record per jet. Jets without
+constituents give NaN (for SoftDrop, in every number field). A single jet
 (a flat array of constituents) gives a single result. For dask-awkward arrays
 the computation runs on each partition.
 
@@ -815,7 +816,8 @@ class SoftDrop(_Callable, _Spec):
     (z_g) of the branching that passed, its ``mu``, and the surviving
     ``constituents`` as records of the input, with all their fields. Like in
     C++, ``delta_R``, ``symmetry`` and ``mu`` are -1 when the groomed jet has a
-    single constituent; empty jets give NaN.
+    single constituent. An empty jet gives NaN in every number field (so a NaN
+    mass) and no constituents.
     """
 
     beta: float

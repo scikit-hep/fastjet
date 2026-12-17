@@ -63,7 +63,8 @@ dimensions, such as events, and any missing jets are kept in the result:
 * ``SoftDrop`` gives one record per jet (named ``Momentum4D``) with the groomed
   ``px``, ``py``, ``pz``, ``E``, the ``delta_R``, ``symmetry`` and ``mu`` of the
   branching that passed (-1 when only one constituent is left, as in C++), and the
-  kept ``constituents``.
+  kept ``constituents``. A jet without constituents gives NaN in every number
+  field (so a NaN mass) and no constituents.
 
 A flat array of constituents is treated as a single jet and gives a single result.
 

@@ -220,13 +220,15 @@ def test_layouts():
     # missing jets stay missing
     masked = ak.mask(jets, ak.num(jets, axis=-1) > 10)
     assert ak.all(ak.is_none(tau2(masked), axis=1) == ak.is_none(masked, axis=1))
-    # jets without constituents give NaN (functions) or an empty jet (SoftDrop)
+    # jets without constituents give NaN
     empty = ak.Array([[[], jets[0][0].tolist()]])
     values = tau2(empty)
     assert np.isnan(values[0][0])
     assert values[0][1] == pytest.approx(expected[0][0])
     groomed = contrib.SoftDrop(0.0, 0.1)(empty)
-    assert groomed.E[0][0] == 0.0
+    for x in ("px", "py", "pz", "E", "delta_R", "symmetry", "mu"):
+        assert np.isnan(groomed[x][0][0])
+    assert np.isnan(ak.with_name(groomed, "Momentum4D").mass[0][0])
     assert len(groomed.constituents[0][0]) == 0
 
 

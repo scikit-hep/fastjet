@@ -352,8 +352,7 @@ py::tuple softdrop(const array_d &px, const array_d &py, const array_d &pz,
     std::vector<fj::PseudoJet> constituents;
     for (py::ssize_t j = 0; j < n; ++j) {
       jets.constituents(j, constituents);
-      gpx[j] = gpy[j] = gpz[j] = gE[j] = 0.0;
-      dR[j] = sym[j] = mu[j] = nan;
+      gpx[j] = gpy[j] = gpz[j] = gE[j] = dR[j] = sym[j] = mu[j] = nan;
       counts[j] = 0;
       if (constituents.empty()) {
         continue;
