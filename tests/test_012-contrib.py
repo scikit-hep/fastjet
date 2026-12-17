@@ -1,3 +1,4 @@
+import dataclasses
 import pickle
 from concurrent.futures import ThreadPoolExecutor
 
@@ -201,6 +202,45 @@ def test_softdrop_tagging_mode():
     )
 
 
+DROPPED = ["dropped_delta_R", "dropped_symmetry", "dropped_mu"]
+
+
+def test_softdrop_verbose_structure():
+    jets = ak.concatenate([ak.flatten(_jets(), axis=1), _jets()[:1, 0, :0]])
+    for measure in ("scalar_z", "theta_E"):
+        plain = contrib.SoftDrop(0.0, 0.3, R0=0.8, symmetry_measure=measure)
+        verbose = dataclasses.replace(plain, verbose_structure=True)
+        groomed, out = plain(jets), verbose(jets)
+        assert ak.fields(out) == [*ak.fields(groomed)[:-1], *DROPPED, "constituents"]
+        assert ak.array_equal(
+            out[ak.fields(groomed)], groomed, equal_nan=True, check_parameters=False
+        )
+        n = ak.num(out.dropped_delta_R)
+        assert ak.sum(n > 0) > 5
+        # beta = 0: a branch is dropped exactly when it fails z > z_cut
+        assert ak.all(out.dropped_symmetry <= 0.3)
+        kept = groomed.delta_R >= 0
+        assert ak.all(groomed.symmetry[kept] > 0.3)
+        # Cambridge/Aachen declusters in decreasing angle, ending at the kept branching
+        dR = out.dropped_delta_R
+        assert ak.all(dR[:, :-1] >= dR[:, 1:])
+        assert ak.all(dR[kept] >= groomed.delta_R[kept])
+        # an empty jet, a jet groomed to one constituent, or a jet the tagger rejects,
+        # has nothing dropped
+        assert n[-1] == 0
+        single = groomed.delta_R == -1
+        assert ak.any(ak.num(jets[single]) > 1)
+        assert ak.all(n[single] == 0)
+        tagged = dataclasses.replace(verbose, mode="tagging")(jets)
+        failed = np.isnan(tagged.E)
+        assert ak.sum(failed) > 0
+        assert ak.all(ak.num(tagged.dropped_mu[failed]) == 0)
+        assert tagged[DROPPED][~failed].tolist() == out[DROPPED][~failed].tolist()
+    with pytest.raises(TypeError, match="verbose_structure"):
+        contrib.SoftDrop(0.0, 0.1, verbose_structure=1)
+    assert contrib.SoftDrop(0.0, 0.1, verbose_structure=np.True_).verbose_structure
+
+
 # --- input layouts -----------------------------------------------------------
 
 
@@ -389,3 +429,10 @@ def test_dask():
     assert ak.all(
         lazy_charge.compute() == ak.sum(sd(jets).constituents.charge, axis=-1)
     )
+
+    verbose = dataclasses.replace(sd, verbose_structure=True)
+    lazy_dropped = verbose(djets)[DROPPED]
+    (columns,) = dak.report_necessary_columns(lazy_dropped).values()
+    assert columns == frozenset({"px", "py", "pz", "E"})
+    assert lazy_dropped.compute().tolist() == verbose(jets)[DROPPED].tolist()
+    assert lazy_dropped._meta.layout.form == verbose(jets)[DROPPED].layout.form

@@ -242,6 +242,8 @@ class _Spec:
         for f in dataclasses.fields(self):
             if f.type == "int":
                 _check_int(f.name, getattr(self, f.name), f.metadata.get("min", 0))
+            if f.type == "bool":
+                _check_bool(f.name, getattr(self, f.name))
             if "choices" in f.metadata:
                 _check_choice(f.name, getattr(self, f.name), f.metadata["choices"])
 
@@ -263,6 +265,11 @@ class _Spec:
 def _check_choice(name: str, value: str, choices: tuple[str, ...]) -> None:
     if value not in choices:
         raise ValueError(f"{name} must be one of {choices}, not {value!r}")
+
+
+def _check_bool(name: str, value: bool) -> None:
+    if not isinstance(value, (bool, np.bool_)):
+        raise TypeError(f"{name} must be True or False, not {value!r}")
 
 
 def _check_int(name: str, value: int, minimum: int) -> None:
@@ -793,6 +800,8 @@ class SoftDrop(_Callable, _Spec):
             ``"larger_mt"``, ``"larger_m"`` or ``"larger_E"``.
         mode: ``"grooming"`` (default): a jet with no branching that passes
             keeps its last single constituent; ``"tagging"``: such a jet fails.
+        verbose_structure: also record the branches grooming dropped (C++
+            ``set_verbose_structure``).
 
     C++'s subtractor and reclustering options are not available: each jet is
     clustered here with Cambridge/Aachen (e+e- generalized kt for the
@@ -805,6 +814,10 @@ class SoftDrop(_Callable, _Spec):
     C++, ``delta_R``, ``symmetry`` and ``mu`` are -1 when the groomed jet has a
     single constituent. An empty jet, or a jet that fails in tagging mode,
     gives NaN in every number field (so a NaN mass) and no constituents.
+    With ``verbose_structure=True`` the record also holds ``dropped_delta_R``,
+    ``dropped_symmetry`` and ``dropped_mu``: one list per jet with a value for
+    each dropped branch, in declustering order (empty for an empty or failed
+    jet and, as in C++, for a jet groomed to a single constituent).
     """
 
     beta: float
@@ -823,15 +836,22 @@ class SoftDrop(_Callable, _Spec):
     mode: str = dataclasses.field(
         default="grooming", metadata={"choices": ("grooming", "tagging")}
     )
+    verbose_structure: bool = False
 
     def _per_jets(self, jets: _Jets) -> ak.contents.Content:
         names = ("px", "py", "pz", "E", "delta_R", "symmetry", "mu")
+        dropped_names = ("dropped_delta_R", "dropped_symmetry", "dropped_mu")
         if jets.is_typetracer:
             fields = dict.fromkeys(names, jets.per_jet_placeholder())
             counts = jets.counts
-            kept = ak.flatten(ak.local_index(jets.array, axis=1), axis=1)
+            index = ak.local_index(jets.array, axis=1)
+            kept = ak.flatten(index, axis=1)
+            if self.verbose_structure:
+                fields |= dict.fromkeys(
+                    dropped_names, ak.values_astype(index, np.float64)
+                )
         else:
-            *values, counts, kept = fastjet._ext.contrib_softdrop(
+            *values, counts, kept, n_dropped, dR, z, mu = fastjet._ext.contrib_softdrop(
                 *jets.args,
                 self.beta,
                 self.symmetry_cut,
@@ -840,8 +860,14 @@ class SoftDrop(_Callable, _Spec):
                 self.mu_cut,
                 self.recursion_choice,
                 self.mode == "tagging",
+                self.verbose_structure,
             )
             fields = dict(zip(names, values))
+            if self.verbose_structure:
+                fields |= {
+                    name: ak.unflatten(flat, n_dropped)
+                    for name, flat in zip(dropped_names, (dR, z, mu))
+                }
         fields["constituents"] = jets.array[ak.unflatten(kept, counts)]
         return ak.zip(  # type: ignore[no-any-return]
             fields,

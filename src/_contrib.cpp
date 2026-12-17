@@ -302,6 +302,12 @@ to_recursion_choice(const std::string &name) {
   throw std::invalid_argument("unknown SoftDrop recursion_choice: " + name);
 }
 
+template <typename T> py::array_t<T> to_array(const std::vector<T> &v) {
+  py::array_t<T> out(static_cast<py::ssize_t>(v.size()));
+  std::copy(v.begin(), v.end(), out.mutable_data());
+  return out;
+}
+
 // The structure SoftDrop attaches to its result, or nullptr.
 const fjc::RecursiveSymmetryCutBase::StructureType *
 softdrop_structure(const fj::PseudoJet &jet) {
@@ -311,12 +317,14 @@ softdrop_structure(const fj::PseudoJet &jet) {
 
 // Grooms every jet.  Returns per-jet arrays (px, py, pz, E, delta_R,
 // symmetry, mu, n_constituents) and the flat, per-jet sorted positions of
-// the constituents that survive grooming.
+// the constituents that survive grooming, then, with `verbose`, the per-jet
+// number of dropped branches and their flat delta_R, symmetry and mu.
 py::tuple softdrop(const array_d &px, const array_d &py, const array_d &pz,
                    const array_d &E, const array_i64 &offsets, double beta,
                    double symmetry_cut, const std::string &symmetry_measure,
                    double R0, double mu_cut,
-                   const std::string &recursion_choice, bool tagging) {
+                   const std::string &recursion_choice, bool tagging,
+                   bool verbose) {
   const JetBatch jets(px, py, pz, E, offsets);
   const auto measure = to_symmetry_measure(symmetry_measure);
   fjc::SoftDrop sd(beta, symmetry_cut, measure, R0, mu_cut,
@@ -329,6 +337,7 @@ py::tuple softdrop(const array_d &px, const array_d &py, const array_d &pz,
   // clustered twice.
   sd.set_reclustering(false);
   sd.set_tagging_mode(tagging);
+  sd.set_verbose_structure(verbose);
   const bool ee = measure == fjc::RecursiveSymmetryCutBase::theta_E ||
                   measure == fjc::RecursiveSymmetryCutBase::cos_theta_E;
   const fj::JetDefinition jet_def =
@@ -342,12 +351,15 @@ py::tuple softdrop(const array_d &px, const array_d &py, const array_d &pz,
   py::array_t<double> out_delta_R(n), out_symmetry(n), out_mu(n);
   py::array_t<std::int64_t> out_counts(n);
   std::vector<std::int64_t> kept;
+  py::array_t<std::int64_t> out_n_dropped(verbose ? n : 0);
+  std::vector<double> dropped_delta_R, dropped_symmetry, dropped_mu;
   {
     double *gpx = out_px.mutable_data(), *gpy = out_py.mutable_data();
     double *gpz = out_pz.mutable_data(), *gE = out_E.mutable_data();
     double *dR = out_delta_R.mutable_data();
     double *sym = out_symmetry.mutable_data(), *mu = out_mu.mutable_data();
     std::int64_t *counts = out_counts.mutable_data();
+    std::int64_t *n_dropped = out_n_dropped.mutable_data();
 
     py::gil_scoped_release release;
     std::vector<fj::PseudoJet> constituents;
@@ -355,6 +367,9 @@ py::tuple softdrop(const array_d &px, const array_d &py, const array_d &pz,
       jets.constituents(j, constituents);
       gpx[j] = gpy[j] = gpz[j] = gE[j] = dR[j] = sym[j] = mu[j] = nan;
       counts[j] = 0;
+      if (verbose) {
+        n_dropped[j] = 0;
+      }
       if (constituents.empty()) {
         continue;
       }
@@ -374,6 +389,15 @@ py::tuple softdrop(const array_d &px, const array_d &py, const array_d &pz,
         dR[j] = s->delta_R();
         sym[j] = s->symmetry();
         mu[j] = s->mu();
+        if (verbose) {
+          const auto d = s->dropped_delta_R();
+          const auto z = s->dropped_symmetry();
+          const auto m = s->dropped_mu();
+          dropped_delta_R.insert(dropped_delta_R.end(), d.begin(), d.end());
+          dropped_symmetry.insert(dropped_symmetry.end(), z.begin(), z.end());
+          dropped_mu.insert(dropped_mu.end(), m.begin(), m.end());
+          n_dropped[j] = static_cast<std::int64_t>(d.size());
+        }
       }
       if (groomed.has_constituents()) {
         const std::size_t first = kept.size();
@@ -386,10 +410,10 @@ py::tuple softdrop(const array_d &px, const array_d &py, const array_d &pz,
       }
     }
   }
-  py::array_t<std::int64_t> out_kept(kept.size());
-  std::copy(kept.begin(), kept.end(), out_kept.mutable_data());
   return py::make_tuple(out_px, out_py, out_pz, out_E, out_delta_R,
-                        out_symmetry, out_mu, out_counts, out_kept);
+                        out_symmetry, out_mu, out_counts, to_array(kept),
+                        out_n_dropped, to_array(dropped_delta_R),
+                        to_array(dropped_symmetry), to_array(dropped_mu));
 }
 
 } // namespace
@@ -408,7 +432,7 @@ void register_contrib(py::module_ &m) {
         "fastjet.contrib.EnergyCorrelator*.");
   m.def("contrib_softdrop", &softdrop, "px"_a, "py"_a, "pz"_a, "E"_a,
         "offsets"_a, "beta"_a, "symmetry_cut"_a, "symmetry_measure"_a, "R0"_a,
-        "mu_cut"_a, "recursion_choice"_a, "tagging"_a,
+        "mu_cut"_a, "recursion_choice"_a, "tagging"_a, "verbose"_a,
         "SoftDrop-groomed four-momentum, structure and kept constituents "
         "of each jet; backs fastjet.contrib.SoftDrop.");
 }

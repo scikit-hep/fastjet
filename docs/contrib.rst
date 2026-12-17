@@ -63,8 +63,8 @@ arguments come in the same order, so the
 that are enums in C++ are keyword-only strings named after the enum value:
 ``measure_type`` of the default N-subjettiness measures, ``measure`` and ``strategy``
 of the energy correlators, and SoftDrop's ``symmetry_measure`` and
-``recursion_choice``. SoftDrop's ``mu_cut`` and ``mode`` are keyword-only too. For
-example, C++
+``recursion_choice``. SoftDrop's ``mu_cut``, ``mode`` and ``verbose_structure`` are
+keyword-only too. For example, C++
 ``EnergyCorrelatorC2(1.0, EnergyCorrelator::E_theta)`` is
 ``EnergyCorrelatorC2(1.0, measure="E_theta")`` here.
 
@@ -172,6 +172,12 @@ registered.
    * - ``constituents``
      - the constituents SoftDrop kept, as records of the input with all their fields
 
+With ``verbose_structure=True`` (C++ ``set_verbose_structure()``), the record also
+has ``dropped_delta_R``, ``dropped_symmetry`` and ``dropped_mu``: for each jet, a
+list with the delta_R, symmetry and mu of every branch grooming dropped, in the order
+they were dropped. A jet without constituents, one that fails in tagging mode, or,
+as in C++, one groomed down to a single constituent gives empty lists.
+
 When no splitting passes the condition, the result depends on ``mode``:
 
 * ``mode="grooming"`` (the default, as in C++): the jet is groomed down to a single
@@ -213,6 +219,7 @@ Errors
        a dask-awkward array with fewer than two dimensions
    * - ``TypeError``
      - an ``axes`` or ``measure`` argument that is not an axes or measure definition;
+       a ``verbose_structure`` that is not ``True`` or ``False``;
        input that is not an Awkward or dask-awkward Array; an array without lists of
        constituents
    * - ``AttributeError``
