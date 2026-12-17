@@ -310,6 +310,10 @@ def test_errors():
     # errors from FastJet itself come back as RuntimeError
     with pytest.raises(RuntimeError, match="beta > 0"):
         contrib.Nsubjettiness(2, AXES, contrib.ConicalMeasure(-1.0, 0.8))(jets)
+    # thrown inside the fastjet-contrib shared library, not from a header:
+    # needs the default-visibility FastJet includes in _contrib.cpp on macOS
+    with pytest.raises(RuntimeError, match="only hard coded for N = 0,1,2,3,4,5"):
+        contrib.EnergyCorrelator(6, 1.0, strategy="slow")(jets)
 
 
 def test_threads():

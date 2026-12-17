@@ -13,22 +13,28 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
-#include <typeinfo>
 #include <vector>
 
+// Same visibility as in _ext.cpp (see the comment there): without it this file
+// would carry hidden type_info copies of FastJet types, and catch/dynamic_cast
+// would again fail on macOS depending on which copy the linker keeps.
+#if defined(__GNUC__)
+#pragma GCC visibility push(default)
+#endif
 #include <fastjet/ClusterSequence.hh>
-#include <fastjet/Error.hh>
 #include <fastjet/FunctionOfPseudoJet.hh>
 #include <fastjet/JetDefinition.hh>
 #include <fastjet/PseudoJet.hh>
 #include <fastjet/contrib/EnergyCorrelator.hh>
 #include <fastjet/contrib/Nsubjettiness.hh>
 #include <fastjet/contrib/SoftDrop.hh>
+#if defined(__GNUC__)
+#pragma GCC visibility pop
+#endif
 
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
@@ -296,19 +302,11 @@ to_recursion_choice(const std::string &name) {
   throw std::invalid_argument("unknown SoftDrop recursion_choice: " + name);
 }
 
-// The structure SoftDrop attaches to its result, or nullptr.  This compares
-// type names instead of using dynamic_cast (has_structure_of): the structure
-// is created inside the fastjet-contrib library, and on macOS a dynamic_cast
-// from this module does not match its type_info.
+// The structure SoftDrop attaches to its result, or nullptr.
 const fjc::RecursiveSymmetryCutBase::StructureType *
 softdrop_structure(const fj::PseudoJet &jet) {
-  using Structure = fjc::RecursiveSymmetryCutBase::StructureType;
-  const fj::PseudoJetStructureBase *s = jet.structure_ptr();
-  if (s == nullptr ||
-      std::strcmp(typeid(*s).name(), typeid(Structure).name()) != 0) {
-    return nullptr;
-  }
-  return static_cast<const Structure *>(s);
+  return dynamic_cast<const fjc::RecursiveSymmetryCutBase::StructureType *>(
+      jet.structure_ptr());
 }
 
 // Grooms every jet.  Returns per-jet arrays (px, py, pz, E, delta_R,
@@ -390,19 +388,8 @@ py::tuple softdrop(const array_d &px, const array_d &py, const array_d &pz,
 } // namespace
 
 void register_contrib(py::module_ &m) {
-  // fastjet::Error does not derive from std::exception, so pybind11 would
-  // report it as an unknown exception.  On macOS an Error thrown inside the
-  // FastJet shared libraries still escapes this catch (its type_info is not
-  // shared with this module); FastJet prints its message to stderr.
-  py::register_exception_translator([](std::exception_ptr p) {
-    try {
-      if (p) {
-        std::rethrow_exception(p);
-      }
-    } catch (const fj::Error &e) {
-      PyErr_SetString(PyExc_RuntimeError, e.message().c_str());
-    }
-  });
+  // fastjet::Error is turned into RuntimeError by the translator that
+  // PYBIND11_MODULE(_ext) registers for the whole module.
   m.def("contrib_nsubjettiness", &nsubjettiness, "px"_a, "py"_a, "pz"_a, "E"_a,
         "offsets"_a, "N"_a, "M"_a, "axes"_a, "axes_params"_a, "measure"_a,
         "measure_params"_a, "measure_type"_a,
