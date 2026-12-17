@@ -1263,3 +1263,95 @@ def test_njettiness_real_jet():
     result = cluster.njettiness()
 
     assert ak.all(ak.isclose(expected_taus, result, atol=1e-3))
+
+
+def _njettiness_cluster(layout):
+    vector.register_awkward()
+    event = ak.Array(
+        [
+            [
+                {"pt": 50.0, "eta": 0.0, "phi": 0.0, "mass": 0.0},
+                {"pt": 30.0, "eta": 0.3, "phi": 0.2, "mass": 0.0},
+                {"pt": 20.0, "eta": -0.2, "phi": 0.35, "mass": 0.0},
+                {"pt": 5.0, "eta": 0.1, "phi": -0.3, "mass": 0.0},
+                {"pt": 2.0, "eta": -0.4, "phi": -0.1, "mass": 0.0},
+                {"pt": 1.0, "eta": 0.5, "phi": 0.5, "mass": 0.0},
+            ]
+        ],
+        with_name="Momentum4D",
+    )
+    data = {"single": event[0], "multi": event, "general": event[None]}[layout]
+    jetdef = fastjet.JetDefinition(fastjet.antikt_algorithm, 0.8)
+    return fastjet._pyjet.AwkwardClusterSequence(data, jetdef)
+
+
+@pytest.mark.parametrize("layout", ["single", "multi", "general"])
+def test_njettiness_original_geometric_measure_uses_rcutoff(layout):
+    cluster = _njettiness_cluster(layout)
+
+    def taus(**kwargs):
+        result = cluster.njettiness(
+            measure_definition="OriginalGeometricMeasure", njets=[1, 2, 3], **kwargs
+        )
+        return ak.flatten(result, axis=None).to_list()
+
+    # tau_1..3 from fastjet::contrib::OriginalGeometricMeasure(R=0.4) with OnePass_KT_Axes
+    expected = [20.984504728323795, 11.20059816796589, 2.84140382284743]
+    assert taus(Rcutoff=0.4) == pytest.approx(expected)
+    # the measure's only parameter is its radius R: beta must not change it
+    assert taus(Rcutoff=0.4, beta=2.0) == pytest.approx(expected)
+    assert taus(Rcutoff=0.8) != pytest.approx(expected)
+    with pytest.raises(RuntimeError):
+        taus(Rcutoff=0.0)
+
+    with pytest.raises(ValueError, match="Rcutoff"):
+        cluster.njettiness(measure_definition="OriginalGeometricMeasure")
+
+
+@pytest.mark.parametrize("layout", ["single", "multi", "general"])
+@pytest.mark.parametrize(
+    ("kwargs", "match"),
+    [
+        ({"measure_definition": "GeometricCutoffMeasure"}, "GeometricCutoffMeasure"),
+        ({"measure_definition": "NotAMeasure"}, "UnnormalizedCutoffMeasure"),
+        ({"measure_definition": "Manual_Axes"}, "unknown measure_definition"),
+        ({"axes_definition": "GeometricCutoffMeasure"}, "unknown axes_definition"),
+        ({"axes_definition": "Manual_Axes"}, "user-supplied axes"),
+        ({"axes_definition": "OnePass_Manual_Axes"}, "user-supplied axes"),
+        ({"axes_definition": "NotAnAxes"}, "OnePass_WTA_KT_Axes"),
+        ({"axes_definition": "AntiKT_Axes"}, "akAxesR0"),
+        ({"axes_definition": "OnePass_AntiKT_Axes"}, "akAxesR0"),
+    ],
+    ids=[
+        "GeometricCutoffMeasure",
+        "unknown_measure",
+        "axes_name_as_measure",
+        "measure_name_as_axes",
+        "Manual_Axes",
+        "OnePass_Manual_Axes",
+        "unknown_axes",
+        "AntiKT_Axes_without_akAxesR0",
+        "OnePass_AntiKT_Axes_without_akAxesR0",
+    ],
+)
+def test_njettiness_rejects_unknown_definitions(layout, kwargs, match):
+    cluster = _njettiness_cluster(layout)
+    with pytest.raises(ValueError, match=match):
+        cluster.njettiness(**kwargs)
+
+
+@pytest.mark.parametrize("layout", ["single", "multi", "general"])
+def test_njettiness_explicit_zero_is_not_a_default(layout):
+    cluster = _njettiness_cluster(layout)
+
+    def taus(**kwargs):
+        result = cluster.njettiness(njets=[1, 2, 3], **kwargs)
+        return ak.flatten(result, axis=None).to_list()
+
+    # zero passes of refinement leave the KT_Axes seed axes unchanged
+    assert taus(axes_definition="MultiPass_Axes", nPass=0) == pytest.approx(
+        taus(axes_definition="KT_Axes")
+    )
+    assert taus(axes_definition="AntiKT_Axes", akAxesR0=0.0) != pytest.approx(
+        taus(axes_definition="AntiKT_Axes", akAxesR0=999.0)
+    )

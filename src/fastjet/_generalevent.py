@@ -726,6 +726,13 @@ class _classgeneralevent:
             raise ValueError("Must provide at least one njets!")
         if any(njet <= 0 for njet in njets):
             raise ValueError("Requested njets must be > 0!")
+        if measure_definition == "OriginalGeometricMeasure" and Rcutoff is None:
+            raise ValueError("OriginalGeometricMeasure needs Rcutoff, its jet radius R")
+        if (
+            axes_definition in ("AntiKT_Axes", "OnePass_AntiKT_Axes")
+            and akAxesR0 is None
+        ):
+            raise ValueError(f"{axes_definition} needs akAxesR0, its jet radius R0")
 
         double_max = 999.0
         int_max = 999
@@ -739,9 +746,9 @@ class _classgeneralevent:
                 njets,
                 beta,
                 R0,
-                Rcutoff or double_max,
-                nPass or int_max,
-                akAxesR0 or double_max,
+                double_max if Rcutoff is None else Rcutoff,
+                int_max if nPass is None else nPass,
+                double_max if akAxesR0 is None else akAxesR0,
             )
             self._out.append(
                 ak.Array(

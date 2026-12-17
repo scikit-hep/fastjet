@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <limits>
+#include <map>
 #include <unordered_map>
 #include <vector>
 
@@ -39,10 +40,9 @@ namespace njettiness {
 enum MeasureDefinition_t {
   NormalizedMeasure = 0,     // (beta,R0)
   UnnormalizedMeasure,       // (beta)
-  OriginalGeometricMeasure,  // (beta)
+  OriginalGeometricMeasure,  // (Rcutoff)
   NormalizedCutoffMeasure,   // (beta,R0,Rcutoff)
   UnnormalizedCutoffMeasure, // (beta,Rcutoff)
-  GeometricCutoffMeasure,    // (beta,Rcutoff)
   N_MEASURE_DEFINITIONS
 };
 enum AxesDefinition_t {
@@ -51,38 +51,66 @@ enum AxesDefinition_t {
   AntiKT_Axes, // (axAxesR0)
   WTA_KT_Axes,
   WTA_CA_Axes,
-  Manual_Axes,
   OnePass_KT_Axes,
   OnePass_CA_Axes,
   OnePass_AntiKT_Axes, // (axAxesR0)
   OnePass_WTA_KT_Axes,
   OnePass_WTA_CA_Axes,
-  OnePass_Manual_Axes,
   MultiPass_Axes,
   N_AXES_DEFINITIONS
 };
-const std::unordered_map<std::string, MeasureDefinition_t>
-    measure_def_names_to_enum = {
-        {"NormalizedMeasure", NormalizedMeasure},
-        {"UnnormalizedMeasure", UnnormalizedMeasure},
-        {"OriginalGeometricMeasure", OriginalGeometricMeasure},
-        {"NormalizedCutoffMeasure", NormalizedCutoffMeasure},
-        {"UnnormalizedCutoffMeasure", UnnormalizedCutoffMeasure},
-        {"GeometricCutoffMeasure", GeometricCutoffMeasure}};
-const std::unordered_map<std::string, AxesDefinition_t> axis_def_names_to_enum =
-    {{"KT_Axes", KT_Axes},
-     {"CA_Axes", CA_Axes},
-     {"AntiKT_Axes", AntiKT_Axes},
-     {"WTA_KT_Axes", WTA_KT_Axes},
-     {"WTA_CA_Axes", WTA_CA_Axes},
-     {"Manual_Axes", Manual_Axes},
-     {"OnePass_KT_Axes", OnePass_KT_Axes},
-     {"OnePass_CA_Axes", OnePass_CA_Axes},
-     {"OnePass_AntiKT_Axes", OnePass_AntiKT_Axes},
-     {"OnePass_WTA_KT_Axes", OnePass_WTA_KT_Axes},
-     {"OnePass_WTA_CA_Axes", OnePass_WTA_CA_Axes},
-     {"OnePass_Manual_Axes", OnePass_Manual_Axes},
-     {"MultiPass_Axes", MultiPass_Axes}};
+// std::map so the valid names come out sorted in from_name's error message.
+const std::map<std::string, MeasureDefinition_t> measure_def_names_to_enum = {
+    {"NormalizedMeasure", NormalizedMeasure},
+    {"UnnormalizedMeasure", UnnormalizedMeasure},
+    {"OriginalGeometricMeasure", OriginalGeometricMeasure},
+    {"NormalizedCutoffMeasure", NormalizedCutoffMeasure},
+    {"UnnormalizedCutoffMeasure", UnnormalizedCutoffMeasure}};
+const std::map<std::string, AxesDefinition_t> axis_def_names_to_enum = {
+    {"KT_Axes", KT_Axes},
+    {"CA_Axes", CA_Axes},
+    {"AntiKT_Axes", AntiKT_Axes},
+    {"WTA_KT_Axes", WTA_KT_Axes},
+    {"WTA_CA_Axes", WTA_CA_Axes},
+    {"OnePass_KT_Axes", OnePass_KT_Axes},
+    {"OnePass_CA_Axes", OnePass_CA_Axes},
+    {"OnePass_AntiKT_Axes", OnePass_AntiKT_Axes},
+    {"OnePass_WTA_KT_Axes", OnePass_WTA_KT_Axes},
+    {"OnePass_WTA_CA_Axes", OnePass_WTA_CA_Axes},
+    {"MultiPass_Axes", MultiPass_Axes}};
+// Names Nsubjettiness defines but njettiness cannot honour, with the reason.
+const std::map<std::string, std::string> unsupported_measures = {
+    {"GeometricCutoffMeasure",
+     "GeometricCutoffMeasure is no longer part of Nsubjettiness; "
+     "OriginalGeometricMeasure (with its radius given as Rcutoff) is the "
+     "current geometric measure"}};
+const std::map<std::string, std::string> unsupported_axes = {
+    {"Manual_Axes",
+     "Manual_Axes needs user-supplied axes, which njettiness does not accept"},
+    {"OnePass_Manual_Axes", "OnePass_Manual_Axes needs user-supplied axes, "
+                            "which njettiness does not accept"}};
+
+// Look up a measure or axes definition by name, raising ValueError for an
+// unsupported or unknown name instead of falling back to a default.
+template <typename Enum>
+Enum from_name(const std::map<std::string, Enum> &names,
+               const std::map<std::string, std::string> &unsupported,
+               const std::string &name, const std::string &argument) {
+  const auto reason = unsupported.find(name);
+  if (reason != unsupported.end()) {
+    throw py::value_error(reason->second);
+  }
+  const auto found = names.find(name);
+  if (found == names.end()) {
+    std::string message = "unknown " + argument + " '" + name + "'; valid " +
+                          argument + " values are: ";
+    for (auto it = names.begin(); it != names.end(); ++it) {
+      message += (it == names.begin() ? "" : ", ") + it->first;
+    }
+    throw py::value_error(message);
+  }
+  return found->second;
+}
 } // namespace njettiness
 
 typedef struct {
@@ -2526,24 +2554,21 @@ PYBIND11_MODULE(_ext, m) {
              const std::vector<unsigned int> &njets, const double beta,
              const double R0, const double Rcutoff, const int nPass,
              const double akAxesR0) {
-            auto maybe_measdef =
-                njettiness::measure_def_names_to_enum.find(measure_definition);
             const auto measdefenum =
-                maybe_measdef == njettiness::measure_def_names_to_enum.end()
-                    ? njettiness::NormalizedMeasure
-                    : maybe_measdef->second;
-
-            auto maybe_axesdef =
-                njettiness::axis_def_names_to_enum.find(axes_definition);
+                njettiness::from_name(njettiness::measure_def_names_to_enum,
+                                      njettiness::unsupported_measures,
+                                      measure_definition, "measure_definition");
             const auto axesdefenum =
-                maybe_axesdef == njettiness::axis_def_names_to_enum.end()
-                    ? njettiness::KT_Axes
-                    : maybe_axesdef->second;
+                njettiness::from_name(njettiness::axis_def_names_to_enum,
+                                      njettiness::unsupported_axes,
+                                      axes_definition, "axes_definition");
 
             // Get the measure definition
             fastjet::contrib::NormalizedMeasure normalizedMeasure(beta, R0);
             fastjet::contrib::UnnormalizedMeasure unnormalizedMeasure(beta);
-            fastjet::contrib::OriginalGeometricMeasure geometricMeasure(beta);
+            // OriginalGeometricMeasure takes only a jet radius R, not beta
+            fastjet::contrib::OriginalGeometricMeasure geometricMeasure(
+                Rcutoff);
             fastjet::contrib::NormalizedCutoffMeasure normalizedCutoffMeasure(
                 beta, R0, Rcutoff);
             fastjet::contrib::UnnormalizedCutoffMeasure
@@ -2639,11 +2664,20 @@ PYBIND11_MODULE(_ext, m) {
             return std::make_tuple(taus_out);
           },
           R"pbdoc(
-        Calculates njettiness values from inputs and converts them to numpy arrays.
+        Calculates N-subjettiness values tau_N of each event's particles and converts them to numpy arrays.
         Args:
-          None.
+          measure_definition: NormalizedMeasure, UnnormalizedMeasure, OriginalGeometricMeasure, NormalizedCutoffMeasure or UnnormalizedCutoffMeasure.
+          axes_definition: KT_Axes, CA_Axes, AntiKT_Axes, WTA_KT_Axes, WTA_CA_Axes, their OnePass_ variants, or MultiPass_Axes.
+          njets: the values of N to compute tau_N for.
+          beta: angular exponent of the Normalized/Unnormalized(Cutoff) measures.
+          R0: characteristic jet radius of the Normalized(Cutoff) measures.
+          Rcutoff: cutoff radius of the Cutoff measures; the jet radius R of OriginalGeometricMeasure.
+          nPass: number of passes for MultiPass_Axes.
+          akAxesR0: jet radius of the (OnePass_)AntiKT_Axes.
         Returns:
-          the <njets>-tuple of njettiness values for all found jets, and their offsets
+          a tuple holding one array of shape (number of events, len(njets)) of tau_N values.
+        Raises:
+          ValueError: for an unknown or unsupported measure or axes definition.
       )pbdoc");
   py::class_<ClusterSequence>(m, "ClusterSequence")
       .def(py::init<const std::vector<PseudoJet> &, const JetDefinition &,
