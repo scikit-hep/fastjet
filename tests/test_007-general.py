@@ -1533,3 +1533,50 @@ def test_func_call__input():
         }
     ]
     assert get_parents == cluster.get_parents(inn).to_list()
+
+
+def test_record_input_softdrop_grooming():
+    a = ak.Array(
+        [
+            [
+                [
+                    {"px": 1.2, "py": 3.2, "pz": 5.4, "E": 9.5},
+                    {"px": 32.2, "py": 64.21, "pz": 543.34, "E": 600.12},
+                    {"px": 32.45, "py": 63.21, "pz": 543.14, "E": 599.56},
+                ]
+            ],
+            [
+                [
+                    {"px": 11.2, "py": 3.2, "pz": 5.4, "E": 12.5},
+                    {"px": 30.2, "py": 60.21, "pz": 500.34, "E": 550.12},
+                ]
+            ],
+        ],
+        with_name="Momentum4D",
+    )
+    b = ak.Array(
+        [
+            [
+                [
+                    {"px": 40.0, "py": 2.0, "pz": 10.0, "E": 42.0},
+                    {"px": 35.0, "py": 15.0, "pz": 8.0, "E": 40.0},
+                ],
+                [
+                    {"px": -20.0, "py": -30.0, "pz": 50.0, "E": 62.0},
+                    {"px": -2.0, "py": -1.0, "pz": 3.0, "E": 4.0},
+                    {"px": -25.0, "py": -28.0, "pz": 55.0, "E": 67.0},
+                ],
+            ],
+            [[{"px": 5.0, "py": 50.0, "pz": -20.0, "E": 55.0}]],
+        ],
+        with_name="Momentum4D",
+    )
+    data = ak.zip({"a": a, "b": b}, depth_limit=1)
+    jetdef = fastjet.JetDefinition(fastjet.cambridge_algorithm, 0.8)
+    result = fastjet.ClusterSequence(data, jetdef).exclusive_jets_softdrop_grooming()
+
+    for name, level in (("a", a), ("b", b)):
+        alone = fastjet.ClusterSequence(level, jetdef)
+        assert result[name].to_list() == (
+            alone.exclusive_jets_softdrop_grooming().to_list()
+        )
