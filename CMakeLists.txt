@@ -76,7 +76,7 @@ if (SKHEPFJ_PASSTHRU_FASTJET_SWIG)
   file(WRITE ${CMAKE_INSTALL_PREFIX}/_swig.py "from ${SKHEPFJ_FASTJET_LIB_PYMODULE_NAME} import *\n")
 endif()
 
-pybind11_add_module(_ext MODULE src/_ext.cpp)
+pybind11_add_module(_ext MODULE src/_ext.cpp src/_contrib.cpp)
 target_link_libraries(_ext
                       PRIVATE
                         fastjet::fastjet

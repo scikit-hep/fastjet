@@ -4,6 +4,7 @@
 
    Awkward
    particle
+   contrib
 
 .. toctree::
    :caption: References
@@ -11,6 +12,7 @@
 
    pseudojet
    clustersequence
+   contrib_reference
 
 .. |br| raw:: html
 

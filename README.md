@@ -34,6 +34,7 @@ Main features of Fastjet:
   * Has Awkward Array, Vector, and optionally Dask as dependencies.
   * Provides the functionality to cluster multiple events at a time.
   * Input data can be in any coordinate system.
+  * Computes jet substructure from fastjet-contrib (N-subjettiness, energy correlation functions and SoftDrop grooming) on Awkward Arrays of jets, with `fastjet.contrib`.
 
 # Installation
 The package can be installed from PyPI using the following command:

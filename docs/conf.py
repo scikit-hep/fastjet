@@ -33,7 +33,14 @@ extensions = [
     "sphinx.ext.napoleon",
 ]
 
-autodoc_mock_imports = ["fastjet._ext", "fastjet._pyjet", "fastjet._swig"]
+# fastjet.version is written by setuptools-scm when the package is built, so it is
+# missing from a plain checkout (such as the one Read the Docs builds from).
+autodoc_mock_imports = [
+    "fastjet._ext",
+    "fastjet._pyjet",
+    "fastjet._swig",
+    "fastjet.version",
+]
 
 # Add any paths that contain templates here, relative to this directory.
 templates_path = ["_templates"]
