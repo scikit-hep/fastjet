@@ -319,13 +319,15 @@ py::tuple softdrop(const array_d &px, const array_d &py, const array_d &pz,
                    const std::string &recursion_choice) {
   const JetBatch jets(px, py, pz, E, offsets);
   const auto measure = to_symmetry_measure(symmetry_measure);
-  const fjc::SoftDrop sd(beta, symmetry_cut, measure, R0, mu_cut,
-                         to_recursion_choice(recursion_choice));
+  fjc::SoftDrop sd(beta, symmetry_cut, measure, R0, mu_cut,
+                   to_recursion_choice(recursion_choice));
   // SoftDrop needs a jet with a clustering history, and fastjet's Recluster
   // cannot rebuild one from a jet made of bare constituents.  So cluster each
   // jet here with the definition SoftDrop would recluster with (C/A, or the
-  // e+e- equivalent for the energy-based symmetry measures), which makes its
-  // own reclustering a no-op.
+  // e+e- equivalent for the energy-based symmetry measures) and switch its own
+  // reclustering off: Recluster skips only C/A, so e+e- jets would be
+  // clustered twice.
+  sd.set_reclustering(false);
   const bool ee = measure == fjc::RecursiveSymmetryCutBase::theta_E ||
                   measure == fjc::RecursiveSymmetryCutBase::cos_theta_E;
   const fj::JetDefinition jet_def =
