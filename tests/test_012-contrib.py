@@ -328,6 +328,36 @@ def test_errors():
         contrib.EnergyCorrelator(6, 1.0, strategy="slow")(jets)
 
 
+def test_jet_collections_are_refused():
+    jets = _jets()
+    n2 = contrib.EnergyCorrelatorN2(1.0)
+    p4 = {x: ak.sum(jets[x], axis=-1) for x in ("px", "py", "pz", "E")}
+    # coffea's events.Jet, events.GenJet, and Delphes jets holding subjet momenta
+    refused = [
+        ak.zip(p4, with_name="Jet"),
+        ak.zip(
+            p4,
+            with_name="PtEtaPhiMCollection",
+            parameters={"collection_name": "GenJet"},
+        ),
+        ak.zip(p4 | {"subjets": jets}, depth_limit=2, with_name="Jet"),
+    ]
+    for collection in refused:
+        with pytest.raises(TypeError, match="collection of jets"):
+            n2(collection)
+        with pytest.raises(TypeError, match="collection of jets"):
+            n2(collection[0])
+    dak = pytest.importorskip("dask_awkward")
+    with pytest.raises(TypeError, match="collection of jets"):
+        n2(dak.from_awkward(refused[0], npartitions=2))
+    # constituents named after their jets are still constituents
+    fields = {x: jets[x] for x in ("px", "py", "pz", "E")}
+    pfcands = ak.zip(
+        fields, with_name="PFCand", parameters={"collection_name": "JetPFCands"}
+    )
+    assert _close(n2(pfcands), n2(jets))
+
+
 def test_threads():
     jets = ak.flatten(_jets(), axis=1)
     functions = [

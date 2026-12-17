@@ -67,6 +67,15 @@ dimensions, such as events, and any missing jets are kept in the result:
 
 A flat array of constituents is treated as a single jet and gives a single result.
 
+A collection of jets is refused with a ``TypeError``: records whose name or coffea
+``collection_name`` ends in ``Jet`` or ``Jets`` (optionally followed by a size such
+as ``AK8``), such as ``events.Jet``, ``events.FatJet`` or ``events.GenJet``. Pass
+their constituents instead, for example ``events.Jet.constituents.pf`` in PFNano.
+Jets from ``ClusterSequence.inclusive_jets()`` are ``Momentum4D`` records like
+constituents, so they are not recognized. Every other list of momentum records in
+the input is taken as a jet's constituents, including the other fields of a record:
+an ``electrons`` field next to ``jets`` gives one value per event.
+
 Dask
 ----
 
