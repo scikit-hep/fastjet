@@ -653,55 +653,55 @@ class _classgeneralevent:
                 mu_cut,
             )
 
-        px = ak.unflatten(
-            ak.Array(ak.contents.NumpyArray(np_results[0])),
-            ak.Array(ak.contents.NumpyArray(np_results[4])),
-            highlevel=False,
-        )
-        py = ak.unflatten(
-            ak.Array(ak.contents.NumpyArray(np_results[1])),
-            ak.Array(ak.contents.NumpyArray(np_results[4])),
-            highlevel=False,
-        )
-        pz = ak.unflatten(
-            ak.Array(ak.contents.NumpyArray(np_results[2])),
-            ak.Array(ak.contents.NumpyArray(np_results[4])),
-            highlevel=False,
-        )
-        E = ak.unflatten(
-            ak.Array(ak.contents.NumpyArray(np_results[3])),
-            ak.Array(ak.contents.NumpyArray(np_results[4])),
-            highlevel=False,
-        )
-        jetpt = ak.Array(ak.contents.NumpyArray(np_results[5]))
-        jeteta = ak.Array(ak.contents.NumpyArray(np_results[6]))
-        jetphi = ak.Array(ak.contents.NumpyArray(np_results[7]))
-        jetmass = ak.Array(ak.contents.NumpyArray(np_results[8]))
-        jetE = ak.Array(ak.contents.NumpyArray(np_results[9]))
-        jetpz = ak.Array(ak.contents.NumpyArray(np_results[10]))
-        jetdeltaR = ak.Array(ak.contents.NumpyArray(np_results[11]))
-        jetsymmetry = ak.Array(ak.contents.NumpyArray(np_results[12]))
-
-        self._out.append(
-            ak.zip(
-                {
-                    "constituents": ak.zip(
-                        {"px": px, "py": py, "pz": pz, "E": E}, depth_limit=2
-                    ),
-                    "msoftdrop": jetmass,
-                    "ptsoftdrop": jetpt,
-                    "etasoftdrop": jeteta,
-                    "phisoftdrop": jetphi,
-                    "Esoftdrop": jetE,
-                    "pzsoftdrop": jetpz,
-                    "deltaRsoftdrop": jetdeltaR,
-                    "symmetrysoftdrop": jetsymmetry,
-                },
-                depth_limit=1,
-                behavior=self.data.behavior,
-                attrs=self.data.attrs,
+            px = ak.unflatten(
+                ak.Array(ak.contents.NumpyArray(np_results[0])),
+                ak.Array(ak.contents.NumpyArray(np_results[4])),
+                highlevel=False,
             )
-        )
+            py = ak.unflatten(
+                ak.Array(ak.contents.NumpyArray(np_results[1])),
+                ak.Array(ak.contents.NumpyArray(np_results[4])),
+                highlevel=False,
+            )
+            pz = ak.unflatten(
+                ak.Array(ak.contents.NumpyArray(np_results[2])),
+                ak.Array(ak.contents.NumpyArray(np_results[4])),
+                highlevel=False,
+            )
+            E = ak.unflatten(
+                ak.Array(ak.contents.NumpyArray(np_results[3])),
+                ak.Array(ak.contents.NumpyArray(np_results[4])),
+                highlevel=False,
+            )
+            jetpt = ak.Array(ak.contents.NumpyArray(np_results[5]))
+            jeteta = ak.Array(ak.contents.NumpyArray(np_results[6]))
+            jetphi = ak.Array(ak.contents.NumpyArray(np_results[7]))
+            jetmass = ak.Array(ak.contents.NumpyArray(np_results[8]))
+            jetE = ak.Array(ak.contents.NumpyArray(np_results[9]))
+            jetpz = ak.Array(ak.contents.NumpyArray(np_results[10]))
+            jetdeltaR = ak.Array(ak.contents.NumpyArray(np_results[11]))
+            jetsymmetry = ak.Array(ak.contents.NumpyArray(np_results[12]))
+
+            self._out.append(
+                ak.zip(
+                    {
+                        "constituents": ak.zip(
+                            {"px": px, "py": py, "pz": pz, "E": E}, depth_limit=2
+                        ),
+                        "msoftdrop": jetmass,
+                        "ptsoftdrop": jetpt,
+                        "etasoftdrop": jeteta,
+                        "phisoftdrop": jetphi,
+                        "Esoftdrop": jetE,
+                        "pzsoftdrop": jetpz,
+                        "deltaRsoftdrop": jetdeltaR,
+                        "symmetrysoftdrop": jetsymmetry,
+                    },
+                    depth_limit=1,
+                    behavior=self.data.behavior,
+                    attrs=self.data.attrs,
+                )
+            )
         res = ak.Array(
             self._replace_multi(),
             behavior=self.data.behavior,
