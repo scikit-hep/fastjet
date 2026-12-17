@@ -117,6 +117,14 @@ constituents of one jet. Everything around them is kept in the result:
 * a flat array of constituents is a single jet, and gives a single value (or
   record).
 
+.. note::
+   Every list of momentum records is taken as one jet's constituents, so passing a
+   collection of jets, such as coffea's ``events.Jet`` or the jets of a
+   ``ClusterSequence``, computes over the jets as if they were constituents and
+   gives one value per event. Pass the jets' constituents instead, such as
+   ``events.Jet.constituents.pf``. The same applies to any other momentum collection
+   in an input record, such as an ``electrons`` field next to ``jets``.
+
 Results
 -------
 
