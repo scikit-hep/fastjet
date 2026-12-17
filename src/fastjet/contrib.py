@@ -1,8 +1,11 @@
 # BSD 3-Clause License; see https://github.com/scikit-hep/fastjet/blob/main/LICENSE
 """Jet substructure tools from fastjet-contrib, for Awkward Arrays of jets.
 
-The classes here mirror their C++ counterparts in ``fastjet::contrib`` and take
-the same arguments. Build one, then call it on jet constituents::
+The classes here mirror their C++ counterparts in ``fastjet::contrib``: same
+names, and the numerical arguments in the same order. Options that are enums in
+C++ are keyword-only strings named after the enum value, such as
+``measure="E_theta"`` or ``symmetry_measure="y"``. Build one, then call it on
+jet constituents::
 
     import fastjet
     from fastjet import contrib

@@ -14,8 +14,15 @@ Jet Substructure (fastjet-contrib)
   ``EnergyCorrelatorU1``, ...).
 * **Grooming**: ``SoftDrop``.
 
-The class names and arguments match the C++ classes in ``fastjet::contrib``, so the
-`contrib documentation <https://fastjet.hepforge.org/contrib/>`__ applies as written.
+The class names match the C++ classes in ``fastjet::contrib``, and the numerical
+arguments come in the same order, so the
+`contrib documentation <https://fastjet.hepforge.org/contrib/>`__ applies. Options
+that are enums in C++ are keyword-only strings named after the enum value:
+``measure_type`` of the default N-subjettiness measures, ``measure`` and ``strategy``
+of the energy correlators, and SoftDrop's ``symmetry_measure`` and
+``recursion_choice``. SoftDrop's ``mu_cut`` is keyword-only too. For example, C++
+``EnergyCorrelatorC2(1.0, EnergyCorrelator::E_theta)`` is
+``EnergyCorrelatorC2(1.0, measure="E_theta")`` here.
 
 Usage
 -----
