@@ -29,13 +29,6 @@ constituents give NaN (for SoftDrop, in every number field). A single jet
 (a flat array of constituents) gives a single result. For dask-awkward arrays
 the computation runs on each partition.
 
-Collections of jets, such as coffea's ``events.Jet``, ``events.FatJet`` or
-``events.GenJet`` (records whose name or ``collection_name`` ends in ``Jet`` or
-``Jets``, optionally followed by a size such as ``AK8``), raise a TypeError: pass
-their constituents. Every other list of
-momentum records in the input is taken as constituents, including other fields
-of a record (an ``electrons`` field next to ``jets`` gives one value per event).
-
 Every object is a frozen dataclass, so it is hashable and can be pickled and
 sent to dask workers. Each call builds its own C++ object.
 """
@@ -45,7 +38,6 @@ from __future__ import annotations
 import dataclasses
 import math
 import numbers
-import re
 from dataclasses import KW_ONLY, dataclass
 from typing import Any
 
@@ -146,30 +138,12 @@ def _holds_records_list(node) -> bool:
     return False
 
 
-# coffea's jet behaviors and collections: Jet, FatJet, GenJet, GenJetAK8, SubJet, Jets, ...
-_JET_NAME = re.compile(r"Jets?(AK\d+)?$")
-
-
 def _is_constituent(node) -> bool:
-    """True for records that are constituents (a layout or a form).
-
-    Raises TypeError for records named as jets: a list of jets is not a jet.
-    """
+    """True for records that are constituents (a layout or a form)."""
     node = _strip(node)
-    if not node.is_record:
-        return False
-    # before the nesting check: Delphes jets hold lists of subjet momenta
-    for key in ("__record__", "collection_name"):
-        name = node.parameter(key)
-        if isinstance(name, str) and _JET_NAME.search(name):
-            raise TypeError(
-                f"got a collection of jets ({key}={name!r}), not jet constituents: "
-                "pass each jet's constituents instead, such as "
-                "events.Jet.constituents.pf in PFNano"
-            )
     # records holding lists of records (jets with constituents) are not constituents;
     # lists of numbers (e.g. GenPart.childrenIdxG) are just fields
-    return not _holds_records_list(node)
+    return node.is_record and not _holds_records_list(node)
 
 
 class _Jets:

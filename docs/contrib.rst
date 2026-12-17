@@ -117,20 +117,6 @@ constituents of one jet. Everything around them is kept in the result:
 * a flat array of constituents is a single jet, and gives a single value (or
   record).
 
-**Collections of jets** are refused with a ``TypeError``: records whose name or
-coffea ``collection_name`` ends in ``Jet`` or ``Jets``, optionally followed by a
-size such as ``AK8``, such as ``events.Jet``, ``events.FatJet`` or
-``events.GenJet``. Pass their constituents instead, for example
-``events.Jet.constituents.pf`` in PFNano.
-
-.. warning::
-   Every other list of momentum records is taken as the constituents of a jet.
-   Jets from ``ClusterSequence.inclusive_jets()`` are ``Momentum4D`` records just
-   like constituents, so passing them computes the observable from the jets of each
-   event, without an error. The same goes for the other fields of a record: an
-   ``electrons`` field next to ``jets`` gives one value per event for the
-   electrons.
-
 Results
 -------
 
@@ -220,7 +206,7 @@ Errors
    * - ``TypeError``
      - an ``axes`` or ``measure`` argument that is not an axes or measure definition;
        input that is not an Awkward or dask-awkward Array; an array without lists of
-       constituents; a collection of jets, such as ``events.Jet``
+       constituents
    * - ``AttributeError``
      - constituents without ``px``, ``py``, ``pz`` and ``E``, as fields or through a
        behavior
