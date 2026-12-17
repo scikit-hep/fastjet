@@ -119,15 +119,32 @@ def _is_dask(obj: Any) -> bool:
     return isinstance(obj, dak.Array)
 
 
+def _strip(node):
+    while node.is_option or node.is_indexed:
+        node = node.content
+    return node
+
+
+def _holds_records_list(node) -> bool:
+    node = _strip(node)
+    if node.is_record:
+        return any(_holds_records_list(x) for x in node.contents)
+    if node.is_list:
+        return _strip(node.content).is_record or _holds_records_list(node.content)
+    return False
+
+
+def _is_constituent(node) -> bool:
+    """True for records that are constituents (a layout or a form)."""
+    node = _strip(node)
+    # records holding lists of records (jets with constituents) are not constituents;
+    # lists of numbers (e.g. GenPart.childrenIdxG) are just fields
+    return node.is_record and not _holds_records_list(node)
+
+
 def _is_jet_list(layout: ak.contents.Content) -> bool:
     """True for a list node whose items are constituent records."""
-    if not layout.is_list:
-        return False
-    content = layout.content
-    while content.is_option or content.is_indexed:
-        content = content.content
-    # records holding lists of their own (jets with constituents) are not constituents
-    return content.is_record and content.branch_depth == (False, 1)
+    return layout.is_list and _is_constituent(layout.content)
 
 
 class _Jets:
@@ -170,7 +187,7 @@ class _Callable:
         if _is_dask(jets):
             import dask_awkward as dak
 
-            if jets.form.branch_depth == (False, 1):
+            if _is_constituent(jets.form):
                 raise ValueError(
                     "a dask-awkward array of jets needs at least two dimensions "
                     "(jets, constituents)"
@@ -183,7 +200,7 @@ class _Callable:
                 f"expected an awkward or dask-awkward Array, not {type(jets).__name__}"
             )
         # one jet: a flat list of constituents
-        if jets.layout.branch_depth == (False, 1):
+        if _is_constituent(jets.layout):
             return self(jets[np.newaxis])[0]
 
         found = False
@@ -253,9 +270,11 @@ def _check_int(name: str, value: int, minimum: int) -> None:
     if (
         isinstance(value, bool)
         or not isinstance(value, numbers.Integral)
-        or value < minimum
+        or not minimum <= value < 2**31
     ):
-        raise ValueError(f"{name} must be an integer >= {minimum}, not {value!r}")
+        raise ValueError(
+            f"{name} must be an integer in [{minimum}, 2**31), not {value!r}"
+        )
 
 
 # ---------------------------------------------------------------------------

@@ -213,6 +213,10 @@ def test_layouts():
         depth_limit=2,
     )
     assert _close(tau2(jet_records).constituents, expected)
+    # constituents with a list-valued field of numbers, like GenPart.childrenIdxG
+    with_lists = ak.with_field(jets, ak.local_index(jets)[..., np.newaxis], "idx")
+    assert _close(tau2(with_lists), expected)
+    assert tau2(with_lists[0][0]) == pytest.approx(expected[0][0])
     # missing jets stay missing
     masked = ak.mask(jets, ak.num(jets, axis=-1) > 10)
     assert ak.all(ak.is_none(tau2(masked), axis=1) == ak.is_none(masked, axis=1))
@@ -299,6 +303,8 @@ def test_errors():
         contrib.EnergyCorrelatorGeneralized(-2, 3, 1.0)
     with pytest.raises(ValueError, match="nExtra must be"):
         contrib.Comb_GenKT_Axes(2.5, 1.0)
+    with pytest.raises(ValueError, match="Npass must be"):
+        contrib.MultiPass_Axes(2**32)
     with pytest.raises(TypeError, match="AxesDefinition"):
         contrib.Nsubjettiness(2, "OnePass_KT_Axes", MEASURE)
     with pytest.raises(TypeError, match="awkward"):
