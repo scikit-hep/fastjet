@@ -194,6 +194,9 @@ output_wrapper interfacemulti(array_d pxi, array_d pyi, array_d pzi, array_d Ei,
   return ow;
 }
 
+// Defined in _contrib.cpp: columnar fastjet-contrib substructure tools.
+void register_contrib(py::module_ &m);
+
 PYBIND11_MODULE(_ext, m) {
   using namespace fastjet;
 
@@ -208,6 +211,8 @@ PYBIND11_MODULE(_ext, m) {
       PyErr_SetString(PyExc_RuntimeError, e.message().c_str());
     }
   });
+
+  register_contrib(m);
 
   m.def("interfacemulti", &interfacemulti,
         py::return_value_policy::take_ownership);

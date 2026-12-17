@@ -16,6 +16,7 @@ import awkward as ak
 import fastjet._ext
 import fastjet._pyjet
 import fastjet._swig
+import fastjet.contrib
 from fastjet._swig import (
     AreaDefinition,  # noqa: F401
     BackgroundEstimatorBase,  # noqa: F401
