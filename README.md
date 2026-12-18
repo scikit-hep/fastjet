@@ -8,6 +8,7 @@
 [![PyPI platforms][pypi-platforms]][pypi-link]
 [![GitHub Discussion][github-discussions-badge]][github-discussions-link]
 [![Scikit-HEP][sk-badge]](https://scikit-hep.org/)
+[![DOI][zenodo-badge]][zenodo-link]
 
 
 
@@ -23,6 +24,8 @@
 [rtd-badge]:                https://readthedocs.org/projects/fastjet/badge/?version=latest
 [rtd-link]:                 https://fastjet.readthedocs.io/en/latest/?badge=latest
 [sk-badge]:                 https://scikit-hep.org/assets/images/Scikit--HEP-Project-blue.svg
+[zenodo-badge]:             https://zenodo.org/badge/DOI/10.5281/zenodo.7254447.svg
+[zenodo-link]:              https://doi.org/10.5281/zenodo.7254447
 
 Official FastJet bindings to Python and Awkward Array.
 
