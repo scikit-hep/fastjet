@@ -1,6 +1,7 @@
 # BSD 3-Clause License; see https://github.com/scikit-hep/fastjet/blob/main/LICENSE
 
 import os as _os
+import warnings as _warnings
 
 if _os.name == "nt":
     module_dir = _os.path.dirname(_os.path.abspath(__file__))
@@ -26,8 +27,8 @@ from fastjet._swig import (
     BackgroundRescalingYPolynomial,  # noqa: F401
     Best,
     BestFJ30,  # noqa: F401
-    BIpt2_scheme,  # noqa: F401
-    BIpt_scheme,  # noqa: F401
+    BIpt2_scheme,
+    BIpt_scheme,
     Boost,  # noqa: F401
     CASubJetTagger,  # noqa: F401
     CASubJetTaggerStructure,  # noqa: F401
@@ -42,8 +43,8 @@ from fastjet._swig import (
     CompositeJetStructure,  # noqa: F401
     E_scheme,
     Error,  # noqa: F401
-    Et2_scheme,  # noqa: F401
-    Et_scheme,  # noqa: F401
+    Et2_scheme,
+    Et_scheme,
     Filter,  # noqa: F401
     FilterStructure,  # noqa: F401
     FunctionOfPseudoJetDouble,  # noqa: F401
@@ -70,10 +71,10 @@ from fastjet._swig import (
     N2Plain,  # noqa: F401
     N2PoorTiled,  # noqa: F401
     N2Tiled,  # noqa: F401
-    N3Dumb,  # noqa: F401
-    NlnN,  # noqa: F401
-    NlnN3pi,  # noqa: F401
-    NlnN4pi,  # noqa: F401
+    N3Dumb,
+    NlnN,
+    NlnN3pi,
+    NlnN4pi,
     NlnNCam,  # noqa: F401
     NlnNCam2pi2R,  # noqa: F401
     NlnNCam4pi,  # noqa: F401
@@ -138,8 +139,8 @@ from fastjet._swig import (
     Unboost,  # noqa: F401
     UserInfoPython,  # noqa: F401
     VoronoiAreaSpec,  # noqa: F401
-    WTA_modp_scheme,  # noqa: F401
-    WTA_pt_scheme,  # noqa: F401
+    WTA_modp_scheme,
+    WTA_pt_scheme,
     active_area,  # noqa: F401
     active_area_explicit_ghosts,  # noqa: F401
     antikt_algorithm,  # noqa: F401
@@ -159,7 +160,7 @@ from fastjet._swig import (
     ee_genkt_algorithm,  # noqa: F401
     ee_kt_algorithm,  # noqa: F401
     eulergamma,  # noqa: F401
-    external_scheme,  # noqa: F401
+    external_scheme,
     fastjet_version_string,  # noqa: F401
     genkt_algorithm,  # noqa: F401
     genkt_for_passive_algorithm,  # noqa: F401
@@ -174,8 +175,8 @@ from fastjet._swig import (
     plugin_strategy,  # noqa: F401
     pseudojet_invalid_phi,  # noqa: F401
     pseudojet_invalid_rap,  # noqa: F401
-    pt2_scheme,  # noqa: F401
-    pt_scheme,  # noqa: F401
+    pt2_scheme,
+    pt_scheme,
     twopi,  # noqa: F401
     undefined_jet_algorithm,  # noqa: F401
     vectorPJ,  # noqa: F401
@@ -202,8 +203,26 @@ from fastjet.version import __version__
 __all__ = ("__version__",)
 
 
+_SCHEMES = frozenset(
+    {
+        E_scheme,
+        pt_scheme,
+        pt2_scheme,
+        Et_scheme,
+        Et2_scheme,
+        BIpt_scheme,
+        BIpt2_scheme,
+        WTA_pt_scheme,
+        WTA_modp_scheme,
+        external_scheme,
+    }
+)
+# Strategies whose integer value is also that of a recombination scheme.
+_SCHEME_LIKE_STRATEGIES = frozenset({N3Dumb, Best, NlnN, NlnN3pi, NlnN4pi})
+
+
 class JetDefinition(JetDefinitionNoCast):
-    def __init__(self, *args, **kwargs):
+    def __init__(self, jet_algorithm_in, *args, **kwargs):
         r"""
 
         `JetDefinition(JetAlgorithm jet_algorithm_in, double R_in, RecombinationScheme
@@ -213,54 +232,112 @@ class JetDefinition(JetDefinitionNoCast):
             recomb_scheme_in, Strategy strategy_in, int nparameters_in)`
 
         constructor to fully specify a jet-definition (together with information about
-        how algorithically to run it). Algorithms with no radius (e.g.
-        ``ee_kt_algorithm``) take no ``R_in``; those with an extra parameter (e.g.
-        ``genkt_algorithm``) take ``xtra_param_in`` after ``R_in``. Arguments may be
-        given by position or by name.
+        how algorithically to run it). Arguments may be given by position or by name.
+
+        Algorithms with an extra parameter (e.g. ``genkt_algorithm``) take
+        ``xtra_param_in`` after ``R_in``; by position it has to be a float.
+
+        Algorithms with no radius (e.g. ``ee_kt_algorithm``) take no ``R_in``. The
+        integer in ``JetDefinition(ee_kt_algorithm, 1)`` is a recombination scheme.
+
+        A recombiner object may take the place of ``recomb_scheme_in``.
+
+        The scheme comes before the strategy. Earlier releases read
+        ``JetDefinition(alg, R, a, b)`` as strategy ``a`` and scheme ``b``. That order
+        now raises a ``TypeError``, or warns when both are valid either way round.
 
         """
-        self.args = args
-        self.kwargs = kwargs
-        if not args or not all(
-            isinstance(a, (int, float)) for a in (*args, *kwargs.values())
-        ):
-            # plugin and recombiner arguments are not ints, so SWIG tells them apart
-            super().__init__(*args, **kwargs)
+        if any(a is None for a in (jet_algorithm_in, *args, *kwargs.values())):
+            raise TypeError("JetDefinition arguments cannot be None")
+
+        is_plugin = not isinstance(jet_algorithm_in, int)
+        n = 0 if is_plugin else self.n_parameters_for_algorithm(jet_algorithm_in)
+        if n == 0 and "R_in" in kwargs:
+            _warnings.warn(
+                "R_in is ignored for plugins and for algorithms without a radius; "
+                "passing it is deprecated",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+            del kwargs["R_in"]
+
+        full_form = len(args) == 4 and (n < 2 or isinstance(args[1], int))
+        if is_plugin or full_form:
+            self.args = (jet_algorithm_in, *args)
+            self.kwargs = kwargs
+            super().__init__(*self.args, **kwargs)
             return
 
         # SWIG sees enums as ints, so overloads that differ only in enum order are
         # indistinguishable to it: bind here and call the constructor taking all of them.
-        algorithm, *rest = args
-        n = JetDefinitionNoCast.n_parameters_for_algorithm(algorithm)
-        if len(args) == 5 and n < 2 and not kwargs:
-            # the full form, (alg, R, recomb, strategy, n_parameters), which SWIG resolves
-            super().__init__(*args)
-            return
-        names = ("R_in", "xtra_param_in")[:n] + ("recomb_scheme_in", "strategy_in")
-        if len(rest) > len(names):
+        parameters = ("R_in", "xtra_param_in")[:n]
+        names = (*parameters, "recomb_scheme_in", "strategy_in")
+        if len(args) > len(names):
             raise TypeError(
-                f"JetDefinition got too many positional arguments ({len(args)})"
+                f"JetDefinition got too many positional arguments ({len(args) + 1})"
             )
-        bound = dict(zip(names, rest))
+        bound = dict(zip(names, args))
         for name, value in kwargs.items():
             if name not in names:
                 raise TypeError(f"JetDefinition got an unexpected argument {name!r}")
             if name in bound:
                 raise TypeError(f"JetDefinition got multiple values for {name!r}")
             bound[name] = value
-        for name in names[:n]:
+        for name in parameters:
             if name not in bound:
                 raise TypeError(f"JetDefinition is missing the argument {name!r}")
+            if not isinstance(bound[name], (float, int)):
+                raise TypeError(
+                    f"{name} should be a real number, got {bound[name]} of type "
+                    f"{type(bound[name])}"
+                )
+        if n == 2 and len(args) > 1 and isinstance(args[1], int):
+            raise TypeError(
+                "xtra_param_in should be a float when given by position, got the "
+                f"integer {args[1]}, which could be a recombination scheme"
+            )
 
-        super().__init__(
-            algorithm,
-            float(bound.get("R_in", 0.0)),
-            bound.get("recomb_scheme_in", E_scheme),
-            bound.get("strategy_in", Best),
-            n,
-        )
+        scheme = bound.setdefault("recomb_scheme_in", E_scheme)
+        strategy = bound.setdefault("strategy_in", Best)
+        if isinstance(scheme, float) or (
+            isinstance(scheme, int) and scheme not in _SCHEMES
+        ):
+            raise TypeError(
+                f"recomb_scheme_in should be a RecombinationScheme, got {scheme}; "
+                "it comes before strategy_in"
+            )
+        if (
+            not isinstance(strategy, int)
+            or strategy in _SCHEMES - _SCHEME_LIKE_STRATEGIES
+        ):
+            raise TypeError(
+                f"strategy_in should be a Strategy, got {strategy}; "
+                "it comes after recomb_scheme_in"
+            )
+        self.args = (jet_algorithm_in,)
+        self.kwargs = bound
+        values = [float(bound[name]) for name in parameters]
+        if not isinstance(scheme, int):
+            super().__init__(jet_algorithm_in, *values, scheme, strategy)
+            return
+        if (
+            n == 1
+            and len(args) == 3
+            and scheme != strategy
+            and {scheme, strategy} <= _SCHEME_LIKE_STRATEGIES
+        ):
+            _warnings.warn(
+                f"reading {scheme} as the recombination scheme and {strategy} as the "
+                "strategy; earlier releases read them the other way round. Give "
+                "recomb_scheme_in and strategy_in by name to silence this warning",
+                UserWarning,
+                stacklevel=2,
+            )
+
+        R_in = values[0] if values else 0.0
+        super().__init__(jet_algorithm_in, R_in, scheme, strategy, n)
         if n == 2:
-            self.set_extra_param(float(bound["xtra_param_in"]))
+            self.set_extra_param(values[1])
 
     def __setstate__(self, state):
         self.__init__(*state["args"], **state["kwargs"])
