@@ -1,3 +1,5 @@
+import pickle
+
 import awkward as ak
 import numpy as np  # noqa: F401
 import pytest
@@ -82,3 +84,49 @@ def test_single():
     assert constituent_output == cluster.constituents().to_list()
     constituent_index_output = [[0], [1, 2]]
     assert constituent_index_output == cluster.constituent_index().to_list()
+
+
+@pytest.mark.parametrize(
+    ("scheme", "strategy"),
+    [
+        (fastjet.E_scheme, fastjet.N2Tiled),
+        (fastjet.pt_scheme, fastjet.N2Plain),
+        (fastjet.WTA_pt_scheme, fastjet.NlnN),
+    ],
+)
+def test_jet_definition_keeps_scheme_and_strategy(scheme, strategy):
+    for jetdef in (
+        fastjet.JetDefinition(fastjet.antikt_algorithm, 0.4, scheme, strategy),
+        fastjet.JetDefinition(
+            fastjet.antikt_algorithm,
+            R_in=0.4,
+            recomb_scheme_in=scheme,
+            strategy_in=strategy,
+        ),
+    ):
+        for jd in (jetdef, pickle.loads(pickle.dumps(jetdef))):
+            assert (jd.R(), jd.recombination_scheme(), jd.strategy()) == (
+                0.4,
+                scheme,
+                strategy,
+            )
+
+
+def test_jet_definition_parameter_counts():
+    ee = fastjet.JetDefinition(
+        fastjet.ee_kt_algorithm, fastjet.pt_scheme, fastjet.N2Plain
+    )
+    assert (ee.recombination_scheme(), ee.strategy()) == (
+        fastjet.pt_scheme,
+        fastjet.N2Plain,
+    )
+    genkt = fastjet.JetDefinition(fastjet.genkt_algorithm, 0.4, -1, fastjet.pt_scheme)
+    assert (genkt.R(), genkt.extra_param(), genkt.recombination_scheme()) == (
+        0.4,
+        -1.0,
+        fastjet.pt_scheme,
+    )
+    with pytest.raises(TypeError, match="xtra_param_in"):
+        fastjet.JetDefinition(fastjet.genkt_algorithm, 0.4)
+    with pytest.raises(TypeError, match="multiple values"):
+        fastjet.JetDefinition(fastjet.antikt_algorithm, 0.4, R_in=0.5)

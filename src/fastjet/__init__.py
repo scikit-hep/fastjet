@@ -24,7 +24,7 @@ from fastjet._swig import (
     BackgroundJetPtMDensity,  # noqa: F401
     BackgroundJetScalarPtDensity,  # noqa: F401
     BackgroundRescalingYPolynomial,  # noqa: F401
-    Best,  # noqa: F401
+    Best,
     BestFJ30,  # noqa: F401
     BIpt2_scheme,  # noqa: F401
     BIpt_scheme,  # noqa: F401
@@ -40,7 +40,7 @@ from fastjet._swig import (
     ClusterSequenceStructure,  # noqa: F401
     ClusterSequenceVoronoiArea,  # noqa: F401
     CompositeJetStructure,  # noqa: F401
-    E_scheme,  # noqa: F401
+    E_scheme,
     Error,  # noqa: F401
     Et2_scheme,  # noqa: F401
     Et_scheme,  # noqa: F401
@@ -207,39 +207,60 @@ class JetDefinition(JetDefinitionNoCast):
         r"""
 
         `JetDefinition(JetAlgorithm jet_algorithm_in, double R_in, RecombinationScheme
+            recomb_scheme_in=E_scheme, Strategy strategy_in=Best)`
+
+        `JetDefinition(JetAlgorithm jet_algorithm_in, double R_in, RecombinationScheme
             recomb_scheme_in, Strategy strategy_in, int nparameters_in)`
 
         constructor to fully specify a jet-definition (together with information about
-        how algorithically to run it).
+        how algorithically to run it). Algorithms with no radius (e.g.
+        ``ee_kt_algorithm``) take no ``R_in``; those with an extra parameter (e.g.
+        ``genkt_algorithm``) take ``xtra_param_in`` after ``R_in``. Arguments may be
+        given by position or by name.
 
         """
+        self.args = args
+        self.kwargs = kwargs
+        if not args or not all(
+            isinstance(a, (int, float)) for a in (*args, *kwargs.values())
+        ):
+            # plugin and recombiner arguments are not ints, so SWIG tells them apart
+            super().__init__(*args, **kwargs)
+            return
 
-        R_in = kwargs.pop("R_in", None)
-        as_kwargs = False
-        if R_in is None:
-            R_in = args[1]
-        else:
-            as_kwargs = True
-
-        if not isinstance(R_in, (float, int)):
+        # SWIG sees enums as ints, so overloads that differ only in enum order are
+        # indistinguishable to it: bind here and call the constructor taking all of them.
+        algorithm, *rest = args
+        n = JetDefinitionNoCast.n_parameters_for_algorithm(algorithm)
+        if len(args) == 5 and n < 2 and not kwargs:
+            # the full form, (alg, R, recomb, strategy, n_parameters), which SWIG resolves
+            super().__init__(*args)
+            return
+        names = ("R_in", "xtra_param_in")[:n] + ("recomb_scheme_in", "strategy_in")
+        if len(rest) > len(names):
             raise TypeError(
-                f"R_in should be a real number, got {R_in} of type {type(R_in)}"
+                f"JetDefinition got too many positional arguments ({len(args)})"
             )
+        bound = dict(zip(names, rest))
+        for name, value in kwargs.items():
+            if name not in names:
+                raise TypeError(f"JetDefinition got an unexpected argument {name!r}")
+            if name in bound:
+                raise TypeError(f"JetDefinition got multiple values for {name!r}")
+            bound[name] = value
+        for name in names[:n]:
+            if name not in bound:
+                raise TypeError(f"JetDefinition is missing the argument {name!r}")
 
-        if isinstance(R_in, int):
-            R_in = float(R_in)
-
-        new_args = args
-        new_kwargs = kwargs
-        if as_kwargs:
-            new_kwargs = kwargs.copy()
-            new_kwargs["R_in"] = R_in
-        else:
-            new_args = (args[0], R_in, *args[2:])
-
-        self.args = new_args
-        self.kwargs = new_kwargs
-        super().__init__(*new_args, **kwargs)
+        super().__init__(
+            algorithm,
+            float(bound.get("R_in", 0.0)),
+            bound.get("recomb_scheme_in", E_scheme),
+            bound.get("strategy_in", Best),
+            n,
+        )
+        if n == 2:
+            self.set_extra_param(float(bound["xtra_param_in"]))
 
     def __setstate__(self, state):
         self.__init__(*state["args"], **state["kwargs"])
