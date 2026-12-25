@@ -1,5 +1,5 @@
 import awkward as ak
-import numpy as np  # noqa: F401
+import numpy as np
 import pytest
 
 import fastjet._pyjet
@@ -82,3 +82,21 @@ def test_single():
     assert constituent_output == cluster.constituents().to_list()
     constituent_index_output = [[0], [1, 2]]
     assert constituent_index_output == cluster.constituent_index().to_list()
+
+
+@pytest.mark.parametrize("strategy", ["N2LazyAdaptive", "BestFJ35"])
+def test_fastjet_36_strategies(strategy):
+    rng = np.random.default_rng(1)
+    px, py, pz = rng.normal(0, 10, (3, 300))
+    E = np.sqrt(px**2 + py**2 + pz**2) + 0.1
+    array = ak.Array([{"px": px, "py": py, "pz": pz, "E": E}])
+    array = ak.zip({f: array[f] for f in ("px", "py", "pz", "E")})
+
+    def jets(strat):
+        jetdef = fastjet.JetDefinition(
+            fastjet.antikt_algorithm, 0.4, fastjet.E_scheme, strat, 1
+        )
+        assert jetdef.strategy() == strat
+        return fastjet.ClusterSequence(array, jetdef).inclusive_jets().to_list()
+
+    assert jets(getattr(fastjet, strategy)) == jets(fastjet.N2Plain)
