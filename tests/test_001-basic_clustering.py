@@ -1,3 +1,6 @@
+import pickle
+import warnings
+
 import awkward as ak
 import numpy as np  # noqa: F401
 import pytest
@@ -82,3 +85,136 @@ def test_single():
     assert constituent_output == cluster.constituents().to_list()
     constituent_index_output = [[0], [1, 2]]
     assert constituent_index_output == cluster.constituent_index().to_list()
+
+
+@pytest.mark.parametrize(
+    ("scheme", "strategy"),
+    [
+        (fastjet.E_scheme, fastjet.N2Tiled),
+        (fastjet.pt_scheme, fastjet.N2Plain),
+        (fastjet.WTA_pt_scheme, fastjet.NlnN),
+    ],
+)
+def test_jet_definition_keeps_scheme_and_strategy(scheme, strategy):
+    for jetdef in (
+        fastjet.JetDefinition(fastjet.antikt_algorithm, 0.4, scheme, strategy),
+        fastjet.JetDefinition(
+            fastjet.antikt_algorithm,
+            R_in=0.4,
+            recomb_scheme_in=scheme,
+            strategy_in=strategy,
+        ),
+    ):
+        for jd in (jetdef, pickle.loads(pickle.dumps(jetdef))):
+            assert (jd.R(), jd.recombination_scheme(), jd.strategy()) == (
+                0.4,
+                scheme,
+                strategy,
+            )
+
+
+def _spec(jetdef):
+    return (
+        jetdef.R(),
+        jetdef.extra_param(),
+        jetdef.recombination_scheme(),
+        jetdef.strategy(),
+    )
+
+
+def test_jet_definition_parameter_counts():
+    pt, plain = fastjet.pt_scheme, fastjet.N2Plain
+    ee = fastjet.JetDefinition(fastjet.ee_kt_algorithm, pt, plain)
+    assert _spec(ee)[2:] == (pt, plain)
+    genkt = fastjet.JetDefinition(fastjet.genkt_algorithm, 0.4, -1.0, pt, plain)
+    assert _spec(genkt) == (0.4, -1.0, pt, plain)
+    genkt = fastjet.JetDefinition(fastjet.genkt_algorithm, 0.4, xtra_param_in=-1)
+    assert _spec(genkt) == (0.4, -1.0, fastjet.E_scheme, fastjet.Best)
+
+
+@pytest.mark.parametrize(
+    ("algorithm", "n"),
+    [
+        (fastjet.antikt_algorithm, 1),
+        (fastjet.genkt_algorithm, 2),
+        (fastjet.ee_genkt_algorithm, 2),
+    ],
+)
+def test_jet_definition_full_form(algorithm, n):
+    jetdef = fastjet.JetDefinition(
+        algorithm, 0.4, fastjet.pt_scheme, fastjet.N2Plain, n
+    )
+    assert _spec(jetdef) == (0.4, 0.0, fastjet.pt_scheme, fastjet.N2Plain)
+
+
+@pytest.mark.parametrize(
+    ("args", "kwargs", "match"),
+    [
+        ((None,), {}, "None"),
+        ((fastjet.ee_kt_algorithm, None), {}, "None"),
+        ((fastjet.antikt_algorithm, "0.4"), {}, "R_in should be a real number"),
+        ((fastjet.antikt_algorithm, 0.4), {"R_in": 0.5}, "multiple values"),
+        ((fastjet.genkt_algorithm, 0.4), {}, "missing.*xtra_param_in"),
+        ((fastjet.genkt_algorithm, 0.4, fastjet.E_scheme), {}, "xtra_param_in"),
+        ((fastjet.genkt_algorithm, 0.4, fastjet.E_scheme, -1.0), {}, "xtra_param_in"),
+        ((fastjet.genkt_algorithm, 0.4, -1.0, 1.0), {}, "recomb_scheme_in"),
+        ((fastjet.genkt_algorithm, 0.4, -1.0, 1, 1.0), {}, "strategy_in"),
+        (
+            (fastjet.antikt_algorithm, 0.4, fastjet.N2Tiled, fastjet.E_scheme),
+            {},
+            "recomb_scheme_in should be",
+        ),
+        (
+            (fastjet.antikt_algorithm, 0.4, fastjet.Best, fastjet.WTA_pt_scheme),
+            {},
+            "strategy_in should be",
+        ),
+    ],
+)
+def test_jet_definition_rejects(args, kwargs, match):
+    with pytest.raises(TypeError, match=match):
+        fastjet.JetDefinition(*args, **kwargs)
+
+
+def test_jet_definition_warns_when_the_order_is_ambiguous():
+    antikt, best, scheme = fastjet.antikt_algorithm, fastjet.Best, fastjet.E_scheme
+    with pytest.warns(UserWarning, match="other way round"):
+        jetdef = fastjet.JetDefinition(antikt, 0.4, scheme, best)
+    assert _spec(jetdef)[2:] == (scheme, best)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        pickle.loads(pickle.dumps(jetdef))
+        fastjet.JetDefinition(antikt, 0.4, recomb_scheme_in=scheme, strategy_in=best)
+        fastjet.JetDefinition(antikt, 0.4, fastjet.WTA_pt_scheme, best)
+
+
+def test_jet_definition_ignores_a_radius_for_ee_kt():
+    with pytest.warns(DeprecationWarning, match="R_in"):
+        ee = fastjet.JetDefinition(fastjet.ee_kt_algorithm, R_in=1.0)
+    assert ee.jet_algorithm() == fastjet.ee_kt_algorithm
+
+
+def test_jet_definition_ignores_a_radius_for_plugins():
+    plugin = fastjet.PruningPlugin(
+        fastjet.JetDefinition(fastjet.cambridge_algorithm, 0.8), 0.1, 0.5
+    )
+    try:
+        fastjet.JetDefinitionNoCast(plugin)
+    except TypeError:
+        pytest.skip("this SWIG version does not know PruningPlugin is a Plugin")
+    with pytest.warns(DeprecationWarning, match="R_in"):
+        pruning = fastjet.JetDefinition(plugin, R_in=0.4)
+    assert (pruning.R(), pruning.strategy()) == (0.8, fastjet.plugin_strategy)
+
+
+def test_jet_definition_takes_a_recombiner():
+    recombiner = fastjet.JetDefinition(
+        fastjet.antikt_algorithm, 0.4, fastjet.pt_scheme
+    ).recombiner()
+    for args in (
+        (fastjet.antikt_algorithm, 0.4),
+        (fastjet.genkt_algorithm, 0.4, -1.0),
+        (fastjet.ee_kt_algorithm,),
+    ):
+        jetdef = fastjet.JetDefinition(*args, recombiner, fastjet.N2Plain)
+        assert _spec(jetdef)[2:] == (fastjet.external_scheme, fastjet.N2Plain)
