@@ -26,6 +26,7 @@ from fastjet._swig import (
     BackgroundRescalingYPolynomial,  # noqa: F401
     Best,  # noqa: F401
     BestFJ30,  # noqa: F401
+    BestFJ35,  # noqa: F401
     BIpt2_scheme,  # noqa: F401
     BIpt_scheme,  # noqa: F401
     Boost,  # noqa: F401
@@ -62,6 +63,7 @@ from fastjet._swig import (
     MassDropTagger,  # noqa: F401
     MassDropTaggerStructure,  # noqa: F401
     MaxRap,  # noqa: F401
+    N2LazyAdaptive,  # noqa: F401
     N2MHTLazy9,  # noqa: F401
     N2MHTLazy9Alt,  # noqa: F401
     N2MHTLazy9AntiKtSeparateGhosts,  # noqa: F401
