@@ -206,6 +206,20 @@ def test_jet_definition_warns_when_the_order_is_ambiguous():
         fastjet.JetDefinition(antikt, 0.4, fastjet.WTA_pt_scheme, best)
 
 
+@pytest.mark.parametrize(
+    ("strategy", "scheme"),
+    [(fastjet.Best, fastjet.E_scheme), (fastjet.N2Tiled, fastjet.WTA_pt_scheme)],
+)
+def test_jet_definition_loads_pickles_from_earlier_releases(strategy, scheme):
+    # what 3.5.3.0 stores for JetDefinition(antikt_algorithm, 0.4, strategy, scheme)
+    state = {"args": (fastjet.antikt_algorithm, 0.4, strategy, scheme), "kwargs": {}}
+    jetdef = fastjet.JetDefinition.__new__(fastjet.JetDefinition)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        jetdef.__setstate__(state)
+    assert _spec(jetdef) == (0.4, 0.0, scheme, strategy)
+
+
 def test_jet_definition_ignores_a_radius_for_ee_kt():
     with pytest.warns(DeprecationWarning, match="R_in"):
         ee = fastjet.JetDefinition(fastjet.ee_kt_algorithm, R_in=1.0)

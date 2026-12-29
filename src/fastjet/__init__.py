@@ -342,7 +342,18 @@ class JetDefinition(JetDefinitionNoCast):
             self.set_extra_param(values[1])
 
     def __setstate__(self, state):
-        self.__init__(*state["args"], **state["kwargs"])
+        args, kwargs = state["args"], state["kwargs"]
+        # Pickles now name these arguments, so four positional ones are from an earlier
+        # release, which read them as (alg, R, strategy, scheme).
+        if len(args) == 4 and self.n_parameters_for_algorithm(args[0]) == 1:
+            algorithm, R_in, strategy, scheme = args
+            args = (algorithm,)
+            kwargs = {
+                "R_in": R_in,
+                "recomb_scheme_in": scheme,
+                "strategy_in": strategy,
+            }
+        self.__init__(*args, **kwargs)
 
     def __getstate__(self):
         return {"args": self.args, "kwargs": self.kwargs}
