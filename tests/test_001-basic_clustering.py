@@ -105,6 +105,15 @@ def test_fastjet_36_strategies(strategy):
     assert jets(getattr(fastjet, strategy)) == jets(fastjet.N2Plain)
 
 
+def _spec(jetdef):
+    return (
+        jetdef.R(),
+        jetdef.extra_param(),
+        jetdef.recombination_scheme(),
+        jetdef.strategy(),
+    )
+
+
 @pytest.mark.parametrize(
     ("scheme", "strategy"),
     [
@@ -124,20 +133,7 @@ def test_jet_definition_keeps_scheme_and_strategy(scheme, strategy):
         ),
     ):
         for jd in (jetdef, pickle.loads(pickle.dumps(jetdef))):
-            assert (jd.R(), jd.recombination_scheme(), jd.strategy()) == (
-                0.4,
-                scheme,
-                strategy,
-            )
-
-
-def _spec(jetdef):
-    return (
-        jetdef.R(),
-        jetdef.extra_param(),
-        jetdef.recombination_scheme(),
-        jetdef.strategy(),
-    )
+            assert _spec(jd) == (0.4, 0.0, scheme, strategy)
 
 
 def test_jet_definition_parameter_counts():

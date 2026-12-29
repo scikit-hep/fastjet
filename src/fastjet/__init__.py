@@ -1,5 +1,6 @@
 # BSD 3-Clause License; see https://github.com/scikit-hep/fastjet/blob/main/LICENSE
 
+import inspect as _inspect
 import os as _os
 import warnings as _warnings
 
@@ -28,8 +29,8 @@ from fastjet._swig import (
     Best,
     BestFJ30,  # noqa: F401
     BestFJ35,  # noqa: F401
-    BIpt2_scheme,
-    BIpt_scheme,
+    BIpt2_scheme,  # noqa: F401
+    BIpt_scheme,  # noqa: F401
     Boost,  # noqa: F401
     CASubJetTagger,  # noqa: F401
     CASubJetTaggerStructure,  # noqa: F401
@@ -44,8 +45,8 @@ from fastjet._swig import (
     CompositeJetStructure,  # noqa: F401
     E_scheme,
     Error,  # noqa: F401
-    Et2_scheme,
-    Et_scheme,
+    Et2_scheme,  # noqa: F401
+    Et_scheme,  # noqa: F401
     Filter,  # noqa: F401
     FilterStructure,  # noqa: F401
     FunctionOfPseudoJetDouble,  # noqa: F401
@@ -141,8 +142,8 @@ from fastjet._swig import (
     Unboost,  # noqa: F401
     UserInfoPython,  # noqa: F401
     VoronoiAreaSpec,  # noqa: F401
-    WTA_modp_scheme,
-    WTA_pt_scheme,
+    WTA_modp_scheme,  # noqa: F401
+    WTA_pt_scheme,  # noqa: F401
     active_area,  # noqa: F401
     active_area_explicit_ghosts,  # noqa: F401
     antikt_algorithm,  # noqa: F401
@@ -162,7 +163,7 @@ from fastjet._swig import (
     ee_genkt_algorithm,  # noqa: F401
     ee_kt_algorithm,  # noqa: F401
     eulergamma,  # noqa: F401
-    external_scheme,
+    external_scheme,  # noqa: F401
     fastjet_version_string,  # noqa: F401
     genkt_algorithm,  # noqa: F401
     genkt_for_passive_algorithm,  # noqa: F401
@@ -177,8 +178,8 @@ from fastjet._swig import (
     plugin_strategy,  # noqa: F401
     pseudojet_invalid_phi,  # noqa: F401
     pseudojet_invalid_rap,  # noqa: F401
-    pt2_scheme,
-    pt_scheme,
+    pt2_scheme,  # noqa: F401
+    pt_scheme,  # noqa: F401
     twopi,  # noqa: F401
     undefined_jet_algorithm,  # noqa: F401
     vectorPJ,  # noqa: F401
@@ -206,21 +207,19 @@ __all__ = ("__version__",)
 
 
 _SCHEMES = frozenset(
-    {
-        E_scheme,
-        pt_scheme,
-        pt2_scheme,
-        Et_scheme,
-        Et2_scheme,
-        BIpt_scheme,
-        BIpt2_scheme,
-        WTA_pt_scheme,
-        WTA_modp_scheme,
-        external_scheme,
-    }
+    value for name, value in vars(fastjet._swig).items() if name.endswith("_scheme")
 )
 # Strategies whose integer value is also that of a recombination scheme.
 _SCHEME_LIKE_STRATEGIES = frozenset({N3Dumb, Best, NlnN, NlnN3pi, NlnN4pi})
+# The arguments after the algorithm, indexed by the algorithm's parameter count.
+_SIGNATURES = tuple(
+    _inspect.signature(arguments)
+    for arguments in (
+        lambda recomb_scheme_in=E_scheme, strategy_in=Best: None,
+        lambda R_in, recomb_scheme_in=E_scheme, strategy_in=Best: None,
+        lambda R_in, xtra_param_in, recomb_scheme_in=E_scheme, strategy_in=Best: None,
+    )
+)
 
 
 class JetDefinition(JetDefinitionNoCast):
@@ -272,22 +271,11 @@ class JetDefinition(JetDefinitionNoCast):
 
         # SWIG sees enums as ints, so overloads that differ only in enum order are
         # indistinguishable to it: bind here and call the constructor taking all of them.
+        binding = _SIGNATURES[n].bind(*args, **kwargs)
+        binding.apply_defaults()
+        bound = binding.arguments
         parameters = ("R_in", "xtra_param_in")[:n]
-        names = (*parameters, "recomb_scheme_in", "strategy_in")
-        if len(args) > len(names):
-            raise TypeError(
-                f"JetDefinition got too many positional arguments ({len(args) + 1})"
-            )
-        bound = dict(zip(names, args))
-        for name, value in kwargs.items():
-            if name not in names:
-                raise TypeError(f"JetDefinition got an unexpected argument {name!r}")
-            if name in bound:
-                raise TypeError(f"JetDefinition got multiple values for {name!r}")
-            bound[name] = value
         for name in parameters:
-            if name not in bound:
-                raise TypeError(f"JetDefinition is missing the argument {name!r}")
             if not isinstance(bound[name], (float, int)):
                 raise TypeError(
                     f"{name} should be a real number, got {bound[name]} of type "
@@ -299,8 +287,7 @@ class JetDefinition(JetDefinitionNoCast):
                 f"integer {args[1]}, which could be a recombination scheme"
             )
 
-        scheme = bound.setdefault("recomb_scheme_in", E_scheme)
-        strategy = bound.setdefault("strategy_in", Best)
+        scheme, strategy = bound["recomb_scheme_in"], bound["strategy_in"]
         if isinstance(scheme, float) or (
             isinstance(scheme, int) and scheme not in _SCHEMES
         ):
@@ -346,13 +333,8 @@ class JetDefinition(JetDefinitionNoCast):
         # Pickles now name these arguments, so four positional ones are from an earlier
         # release, which read them as (alg, R, strategy, scheme).
         if len(args) == 4 and self.n_parameters_for_algorithm(args[0]) == 1:
-            algorithm, R_in, strategy, scheme = args
-            args = (algorithm,)
-            kwargs = {
-                "R_in": R_in,
-                "recomb_scheme_in": scheme,
-                "strategy_in": strategy,
-            }
+            *args, strategy, scheme = args
+            kwargs = {"recomb_scheme_in": scheme, "strategy_in": strategy}
         self.__init__(*args, **kwargs)
 
     def __getstate__(self):
