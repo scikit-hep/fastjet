@@ -1,6 +1,7 @@
 [build-system]
 requires = [
-  "pybind11>=2.6.1",
+  # pybind11 master has the stable ABI (pybind/pybind11#6198); becomes "pybind11>=3.2" on release.
+  "pybind11 @ git+https://github.com/pybind/pybind11@ef223d30754fa34c751e32ed0d1aaff46d2638bf",
   "scikit-build-core>=0.11",
 ]
 build-backend = "scikit_build_core.build"
@@ -130,6 +131,7 @@ metadata.version.provider = "scikit_build_core.metadata.setuptools_scm"
 cmake.version = "CMakeLists.txt"
 sdist.include = ["src/fastjet/version.py"]
 wheel.install-dir = "fastjet"
+wheel.py-api = "cp312"
 
 [tool.scikit-build.cmake.define]
 FASTJET_ENABLE_PYTHON = "ON"
