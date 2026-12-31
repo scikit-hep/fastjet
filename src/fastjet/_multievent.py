@@ -63,18 +63,7 @@ class _classmultievent:
         return single
 
     def _warn_for_exclusive(self):
-        if (
-            self.jetdef
-            not in [
-                fastjet.kt_algorithm,
-                fastjet.cambridge_algorithm,
-                fastjet.ee_kt_algorithm,
-                fastjet.plugin_algorithm,
-            ]
-        ) and (
-            (self.jetdef not in [fastjet.kt_algorithm, fastjet.cambridge_algorithm])
-            or self.jetdef.extra_param() < 0
-        ):
+        if not fastjet._ext.exclusive_jets_meaningful(self.jetdef):
             warnings.formatwarning = fastjet.formatwarning
             warnings.warn(
                 "dcut and exclusive jets for jet-finders other than kt, C/A or genkt with p>=0 should be interpreted with care.",

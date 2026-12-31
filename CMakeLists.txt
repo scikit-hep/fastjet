@@ -40,16 +40,23 @@ if (SKHEPFJ_PASSTHRU_FASTJET_SWIG)
   file(WRITE ${CMAKE_INSTALL_PREFIX}/_swig.py "from ${SKHEPFJ_FASTJET_LIB_PYMODULE_NAME} import *\n")
 endif()
 
-pybind11_add_module(_ext MODULE src/_ext.cpp src/_contrib.cpp)
+pybind11_add_module(_ext MODULE src/_ext.cpp src/_contrib.cpp src/_plugins.cpp)
 target_link_libraries(_ext
                       PRIVATE
                         fastjet::fastjet
+                        fastjet::fastjetplugins
                         fastjet::contrib::fastjetcontribfragile
                      )
 if (MSVC)
   target_compile_definitions(_ext PRIVATE _USE_MATH_DEFINES)
 endif()
 target_include_directories(_ext PRIVATE ${CMAKE_BINARY_DIR}/include)
+if (NOT SKHEPFJ_USE_INSTALLED_FASTJET)
+  # in the build tree, fastjet::fastjetplugins only exports the headers of Jade
+  foreach(plugin ATLASCone CDFCones CMSIterativeCone D0RunICone D0RunIICone EECambridge GridJet NestedDefs SISCone TrackJet)
+    target_include_directories(_ext PRIVATE ${CMAKE_SOURCE_DIR}/extern/fastjet-core/plugins/${plugin})
+  endforeach()
+endif()
 #set_target_properties(_ext PROPERTIES BUILD_WITH_INSTALL_RPATH TRUE)
 #set_target_properties(_ext PROPERTIES INSTALL_RPATH_USE_LINK_PATH TRUE)
 if (${CMAKE_SYSTEM_NAME} MATCHES "Darwin")

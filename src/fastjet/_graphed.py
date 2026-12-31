@@ -7,6 +7,7 @@ from graphed.awkward import AwkwardForm
 from graphed.core import PayloadDescriptor
 from graphed.provenance import register_internal
 
+import fastjet._plugins
 import fastjet._pyjet
 from fastjet.__init__ import ClusterSequence
 from fastjet._pyjet import _default_taus_njettiness
@@ -61,8 +62,11 @@ def _query_form(jetdef, method_name, arrays, kwargs):
 def _payload_descriptor(jetdef):
     """The clustering payload is the jet definition; its description is what the algorithm,
     radius and recombination scheme are, so hashing it gives every query off one definition the
-    same payload identity."""
-    digest = hashlib.sha256(jetdef.description().encode("utf-8")).hexdigest()
+    same payload identity. The description of a plugin leaves some of them out, its repr none."""
+    plugin = next(iter(getattr(jetdef, "args", ())), None)
+    is_plugin = isinstance(plugin, fastjet._plugins.Plugin)
+    identity = repr(jetdef) if is_plugin else jetdef.description()
+    digest = hashlib.sha256(identity.encode("utf-8")).hexdigest()
     return PayloadDescriptor(
         kind="fastjet.cluster_sequence",
         content_hash=f"sha256:{digest}",
