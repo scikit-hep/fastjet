@@ -74,13 +74,10 @@ def _copy_jetdef(name: str, value: Any) -> fastjet._swig.JetDefinition:
 class Plugin(Spec):
     """Base class of the plugin jet algorithms."""
 
-    def _cpp_values(self) -> list[Any]:
-        """The arguments of the function of the same name in ``_ext.plugins``."""
-        return [getattr(self, f.name) for f in dataclasses.fields(self)]
-
     def _set_on(self, jetdef: fastjet._swig.JetDefinition) -> None:
         """Make ``jetdef`` use, and own, a new C++ plugin with these arguments."""
-        getattr(fastjet._ext.plugins, type(self).__name__)(jetdef, *self._cpp_values())
+        args = (getattr(self, f.name) for f in dataclasses.fields(self))
+        getattr(fastjet._ext.plugins, type(self).__name__)(jetdef, *args)
 
 
 # ---------------------------------------------------------------------------

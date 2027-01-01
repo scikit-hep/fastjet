@@ -63,7 +63,7 @@ def _payload_descriptor(jetdef):
     """The clustering payload is the jet definition; its description is what the algorithm,
     radius and recombination scheme are, so hashing it gives every query off one definition the
     same payload identity. The description of a plugin leaves some of them out, its repr none."""
-    plugin = next(iter(getattr(jetdef, "args", ())), None)
+    plugin = getattr(jetdef, "args", (None,))[0]
     is_plugin = isinstance(plugin, fastjet._plugins.Plugin)
     identity = repr(jetdef) if is_plugin else jetdef.description()
     digest = hashlib.sha256(identity.encode("utf-8")).hexdigest()

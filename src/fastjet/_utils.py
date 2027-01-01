@@ -1,6 +1,22 @@
+import warnings
+
 import awkward as ak
 
+import fastjet._ext
 import fastjet._swig
+
+
+class WarnsForExclusive:
+    """Shared by the classes that cluster each kind of Awkward input."""
+
+    def _warn_for_exclusive(self):
+        if not fastjet._ext.exclusive_jets_meaningful(self.jetdef):
+            warnings.formatwarning = fastjet.formatwarning
+            warnings.warn(
+                "dcut and exclusive jets for jet-finders other than kt, C/A or genkt with p>=0 should be interpreted with care.",
+                stacklevel=2,
+            )
+
 
 # light wrapping for the functions to raise an error if the user inputs awkward arrays into functions meant for swig
 

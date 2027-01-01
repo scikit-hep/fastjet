@@ -54,7 +54,7 @@ import awkward as ak
 import numpy as np
 
 import fastjet._ext
-from fastjet._plugins import Plugin
+from fastjet._plugins import Plugin, _between
 from fastjet._spec import Spec as _Spec
 
 __all__ = [
@@ -845,9 +845,6 @@ class ValenciaPlugin(Plugin):
             makes jets shrink in the forward regions. ``None`` (default): ``beta``.
     """
 
-    R: float = dataclasses.field(metadata={"between": (0, math.inf)})
+    R: float = _between(0, math.inf)
     beta: float
     gamma: float | None = None
-
-    def _cpp_values(self) -> list[Any]:
-        return [self.R, self.beta, self.beta if self.gamma is None else self.gamma]

@@ -16,16 +16,17 @@ class Spec:
     def __post_init__(self) -> None:
         # C++ takes the int fields as (unsigned) int: a float would be truncated, a negative wrap
         for f in dataclasses.fields(self):
+            value = getattr(self, f.name)
             if f.type == "int":
-                _check_int(f.name, getattr(self, f.name), f.metadata.get("min", 0))
+                _check_int(f.name, value, f.metadata.get("min", 0))
             elif "min" in f.metadata:
-                _check_min(f.name, getattr(self, f.name), f.metadata["min"])
+                _check_min(f.name, value, f.metadata["min"])
             if f.type == "bool":
-                _check_bool(f.name, getattr(self, f.name))
+                _check_bool(f.name, value)
             if "choices" in f.metadata:
-                _check_choice(f.name, getattr(self, f.name), f.metadata["choices"])
+                _check_choice(f.name, value, f.metadata["choices"])
             if "between" in f.metadata:
-                _check_between(f.name, getattr(self, f.name), *f.metadata["between"])
+                _check_between(f.name, value, *f.metadata["between"])
 
     def _positional_values(self) -> list[Any]:
         """Constructor arguments in C++ order, dropping trailing defaults."""

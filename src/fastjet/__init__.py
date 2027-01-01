@@ -371,7 +371,7 @@ class JetDefinition(JetDefinitionNoCast):
         # set_recombination_scheme may have been called since; earlier releases did not
         # store this
         scheme = state.get("recombination_scheme", external_scheme)
-        if scheme not in (external_scheme, self.recombination_scheme()):
+        if scheme != external_scheme:
             self.set_recombination_scheme(scheme)
 
     def __getstate__(self):

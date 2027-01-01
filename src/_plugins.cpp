@@ -70,6 +70,17 @@ void def_plugin(py::module_ &m, const char *name) {
   });
 }
 
+// The SplitMergeScale of this name, for the plugins for hadron collisions.
+template <typename Plugin>
+typename Plugin::SplitMergeScale hadron_scale(const std::string &name) {
+  static const std::map<std::string, typename Plugin::SplitMergeScale> scales =
+      {{"SM_pt", Plugin::SM_pt},
+       {"SM_Et", Plugin::SM_Et},
+       {"SM_mt", Plugin::SM_mt},
+       {"SM_pttilde", Plugin::SM_pttilde}};
+  return scales.at(name);
+}
+
 } // namespace
 
 void register_plugins(py::module_ &m) {
@@ -92,8 +103,6 @@ void register_plugins(py::module_ &m) {
   def_plugin<fj::D0RunIIConePlugin, double, double, double>(
       plugins, "D0RunIIConePlugin");
   def_plugin<fj::EECambridgePlugin, double>(plugins, "EECambridgePlugin");
-  def_plugin<fj::contrib::ValenciaPlugin, double, double, double>(
-      plugins, "ValenciaPlugin");
 
   // The Python classes order the arguments of the two CDF plugins like C++'s
   // compact constructors, followed by those that only the full ones take.
@@ -111,15 +120,10 @@ void register_plugins(py::module_ &m) {
          double seed_threshold, double cone_area_fraction, int max_pair_size,
          int max_iterations, const std::string &split_merge_scale) {
         using Plugin = fj::CDFMidPointPlugin;
-        static const std::map<std::string, Plugin::SplitMergeScale> scales = {
-            {"SM_pt", Plugin::SM_pt},
-            {"SM_Et", Plugin::SM_Et},
-            {"SM_mt", Plugin::SM_mt},
-            {"SM_pttilde", Plugin::SM_pttilde}};
         set_plugin(jetdef, std::make_unique<Plugin>(
                                seed_threshold, cone_radius, cone_area_fraction,
                                max_pair_size, max_iterations, overlap_threshold,
-                               scales.at(split_merge_scale)));
+                               hadron_scale<Plugin>(split_merge_scale)));
       });
 
   plugins.def("GridJetPlugin", [](py::object jetdef, double ymax,
@@ -155,15 +159,10 @@ void register_plugins(py::module_ &m) {
                                   const std::string &split_merge_scale,
                                   double split_merge_stopping_scale) {
     using Plugin = fj::SISConePlugin;
-    static const std::map<std::string, Plugin::SplitMergeScale> scales = {
-        {"SM_pt", Plugin::SM_pt},
-        {"SM_Et", Plugin::SM_Et},
-        {"SM_mt", Plugin::SM_mt},
-        {"SM_pttilde", Plugin::SM_pttilde}};
     set_plugin(jetdef,
                std::make_unique<Plugin>(cone_radius, overlap_threshold,
                                         n_pass_max, protojet_ptmin, no_caching,
-                                        scales.at(split_merge_scale),
+                                        hadron_scale<Plugin>(split_merge_scale),
                                         split_merge_stopping_scale));
   });
   plugins.def("SISConeSphericalPlugin", [](py::object jetdef,
@@ -198,6 +197,13 @@ void register_plugins(py::module_ &m) {
             ->description();
       },
       "The description of the recombiner of a JetDefinition.");
+
+  plugins.def("ValenciaPlugin", [](py::object jetdef, double R, double beta,
+                                   py::object gamma) {
+    set_plugin(jetdef,
+               std::make_unique<fj::contrib::ValenciaPlugin>(
+                   R, beta, gamma.is_none() ? beta : gamma.cast<double>()));
+  });
 
   // The condition under which ClusterSequence's exclusive-jet methods do not
   // warn.

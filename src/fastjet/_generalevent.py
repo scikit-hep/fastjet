@@ -1,9 +1,8 @@
-import warnings
-
 import awkward as ak
 import numpy as np
 
 import fastjet._ext
+import fastjet._utils
 
 _default_taus_njettiness = [1, 2, 3, 4]
 
@@ -50,7 +49,7 @@ def _check_missing(query, data):
                 _check_missing(query.content(field), data.content(field))
 
 
-class _classgeneralevent:
+class _classgeneralevent(fastjet._utils.WarnsForExclusive):
     def __init__(self, data, jetdef):
         self.jetdef = jetdef
         self._packed = False
@@ -460,14 +459,6 @@ class _classgeneralevent:
             return layout.copy(contents=nextcontents)
 
         raise AssertionError(layout)
-
-    def _warn_for_exclusive(self):
-        if not fastjet._ext.exclusive_jets_meaningful(self.jetdef):
-            warnings.formatwarning = fastjet.formatwarning
-            warnings.warn(
-                "dcut and exclusive jets for jet-finders other than kt, C/A or genkt with p>=0 should be interpreted with care.",
-                stacklevel=2,
-            )
 
     def inclusive_jets(self, min_pt):
         self._out = []
