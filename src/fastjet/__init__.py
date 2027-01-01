@@ -383,11 +383,11 @@ class JetDefinition(JetDefinitionNoCast):
 
     def __repr__(self):
         # FastJet's description of a definition with a plugin does not name the
-        # recombination scheme, nor every argument of some plugins
+        # recombiner, nor every argument of some plugins
         description = self.description()
         if isinstance(self.args[0], _Plugin):
-            scheme = self.recombination_scheme()
-            description = f"{self.args[0]!r}, recombination_scheme={scheme}"
+            recombiner = fastjet._ext.recombiner_description(self)
+            description = f"{self.args[0]!r} and {recombiner}"
         return f"<JetDefinition: {description}>"
 
 

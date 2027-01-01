@@ -76,6 +76,11 @@ void register_plugins(py::module_ &m) {
   auto plugins = m.def_submodule(
       "plugins", "Set the plugin of a JetDefinition; backs fastjet._plugins.");
 
+  // SWIG does not wrap the copy constructor of JetDefinition.
+  plugins.def("copy_definition", [](py::object to, py::object from) {
+    *swigtocpp<fj::JetDefinition *>(to) = *swigtocpp<fj::JetDefinition *>(from);
+  });
+
   def_plugin<fj::ATLASConePlugin, double, double, double>(plugins,
                                                           "ATLASConePlugin");
   def_plugin<fj::CMSIterativeConePlugin, double, double>(
@@ -184,6 +189,15 @@ void register_plugins(py::module_ &m) {
                    radius, static_cast<fj::RecombinationScheme>(jet_scheme),
                    static_cast<fj::RecombinationScheme>(track_scheme)));
   });
+
+  m.def(
+      "recombiner_description",
+      [](py::object jetdef) {
+        return swigtocpp<fj::JetDefinition *>(jetdef)
+            ->recombiner()
+            ->description();
+      },
+      "The description of the recombiner of a JetDefinition.");
 
   // The condition under which ClusterSequence's exclusive-jet methods do not
   // warn.

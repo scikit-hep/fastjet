@@ -48,17 +48,27 @@ _SCHEMES = tuple(
 )
 
 
-def _between(low: float, high: float) -> Any:
-    return dataclasses.field(metadata={"between": (low, high)})
+def _between(low: float, high: float, default: Any = dataclasses.MISSING) -> Any:
+    return dataclasses.field(default=default, metadata={"between": (low, high)})
 
 
 def _choice(default: Any, choices: tuple[Any, ...]) -> Any:
     return dataclasses.field(default=default, metadata={"choices": choices})
 
 
-def _check_jetdef(name: str, value: Any) -> None:
+def _at_least(minimum: float, default: float) -> Any:
+    return dataclasses.field(default=default, metadata={"min": minimum})
+
+
+def _copy_jetdef(name: str, value: Any) -> fastjet._swig.JetDefinition:
+    """A copy, as C++ plugins make, so that changing ``value`` later has no effect."""
     if not isinstance(value, fastjet._swig.JetDefinition):
         raise TypeError(f"{name} must be a JetDefinition, not {value!r}")
+    copy = type(value).__new__(type(value))
+    fastjet._swig.JetDefinition.__init__(copy)
+    fastjet._ext.plugins.copy_definition(copy, value)
+    vars(copy).update({k: v for k, v in vars(value).items() if k != "this"})
+    return copy
 
 
 class Plugin(Spec):
@@ -184,14 +194,15 @@ class CDFMidPointPlugin(Plugin):
         seed_threshold: minimum pt of the particles used as seeds.
         cone_area_fraction: search for stable cones with this fraction of the area of
             the final ones.
-        max_pair_size: add midpoints between up to this many stable cones.
+        max_pair_size: add midpoints between up to this many stable cones (0: no limit,
+            which can take very long).
         max_iterations: maximum number of iterations to find a stable cone.
         split_merge_scale: ``"SM_pt"`` (default), ``"SM_Et"``, ``"SM_mt"`` or
             ``"SM_pttilde"``.
     """
 
     cone_radius: float = _between(0, math.inf)
-    overlap_threshold: float
+    overlap_threshold: float = _between(0, 1)
     seed_threshold: float = 1.0
     cone_area_fraction: float = 1.0
     _: KW_ONLY
@@ -213,18 +224,27 @@ class CDFJetCluPlugin(Plugin):
             of the transverse energy of the softer one, else split.
         seed_threshold: minimum transverse energy of the seeds.
         iratch: 1 to keep the original towers in a cone while it moves
-            ("ratcheting"), 0 not to.
+            ("ratcheting"), 0 not to, which needs a ``cone_radius`` of at least 0.4.
         adjacency_cut: maximum distance, in towers, between the seeds of a precluster.
         max_iterations: maximum number of iterations to find a stable cone.
     """
 
     cone_radius: float = _between(0, math.inf)
     overlap_threshold: float
-    seed_threshold: float = 1.0
+    seed_threshold: float = _at_least(0, default=1.0)
     iratch: int = 1
     _: KW_ONLY
     adjacency_cut: int = 2
-    max_iterations: int = 100
+    max_iterations: int = _at_least(1, default=100)
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        # JetClu crashes on a cone without particles, which a cone not much wider than half
+        # the largest CDF tower can be when its seeds are centroids of distant particles
+        if self.iratch == 0 and self.cone_radius < 0.4:
+            raise ValueError(
+                f"cone_radius must be at least 0.4 if iratch is 0, not {self.cone_radius!r}"
+            )
 
 
 @dataclass(frozen=True, repr=False)
@@ -234,12 +254,12 @@ class D0RunIConePlugin(Plugin):
     Args:
         CONErad: the radius of the cones.
         JETmne: drop cones whose transverse energy falls below half of this during
-            the iteration. D0 used 8 GeV.
+            the iteration. It must be above 0; D0 used 8 GeV.
         SPLifr: the shared fraction of transverse energy above which jets are merged.
     """
 
     CONErad: float = _between(0, math.inf)
-    JETmne: float
+    JETmne: float = _between(0, math.inf)
     SPLifr: float = 0.5
 
 
@@ -251,7 +271,7 @@ class D0RunIpre96ConePlugin(Plugin):
     """
 
     CONErad: float = _between(0, math.inf)
-    JETmne: float
+    JETmne: float = _between(0, math.inf)
     SPLifr: float = 0.5
 
 
@@ -283,7 +303,7 @@ class ATLASConePlugin(Plugin):
 
     radius: float = _between(0, math.inf)
     seedPt: float = 2.0
-    f: float = 0.5
+    f: float = _between(0, 1, default=0.5)
 
 
 @dataclass(frozen=True, repr=False)
@@ -341,8 +361,15 @@ class GridJetPlugin(Plugin):
 
     def __post_init__(self) -> None:
         super().__post_init__()
+        spacing = self.requested_grid_spacing
+        # C++ counts the cells with an int
+        if (2 * self.ymax / spacing + 1) * (2 * math.pi / spacing + 1) >= 2**31:
+            raise ValueError(
+                f"requested_grid_spacing={spacing!r} is too small for ymax={self.ymax!r}"
+            )
         if self.post_jet_def is not None:
-            _check_jetdef("post_jet_def", self.post_jet_def)
+            jetdef = _copy_jetdef("post_jet_def", self.post_jet_def)
+            object.__setattr__(self, "post_jet_def", jetdef)
 
 
 @dataclass(frozen=True, repr=False)
@@ -357,8 +384,7 @@ class NestedDefsPlugin(Plugin):
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        object.__setattr__(self, "defs", tuple(self.defs))
+        defs = tuple(_copy_jetdef("every item of defs", d) for d in self.defs)
+        object.__setattr__(self, "defs", defs)
         if not self.defs:
             raise ValueError("defs must hold at least one JetDefinition")
-        for jetdef in self.defs:
-            _check_jetdef("every item of defs", jetdef)

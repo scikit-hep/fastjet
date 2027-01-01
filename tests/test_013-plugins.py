@@ -300,7 +300,8 @@ def test_siscone_stopping_scale_and_no_caching(plugin):
 
 
 # SISCone's own exceptions would end the process in the classic interface, as would the
-# asserts of GridJetPlugin and the exit() of CDFMidPointPlugin.
+# asserts of GridJetPlugin and the exit() of CDFMidPointPlugin. The others would
+# crash or never return.
 @pytest.mark.parametrize(
     ("name", "args", "kwargs", "match"),
     [
@@ -313,6 +314,16 @@ def test_siscone_stopping_scale_and_no_caching(plugin):
         ("JadePlugin", ("NNH",), {}, "strategy_NNH"),
         ("GridJetPlugin", (-2.0, 0.5), {}, "ymax"),
         ("GridJetPlugin", (2.0, 0.0), {}, "requested_grid_spacing"),
+        ("GridJetPlugin", (2.0, 1e-6), {}, "too small"),
+        ("GridJetPlugin", (2.0, 1e-300), {}, "too small"),
+        ("CDFJetCluPlugin", (0.7, 0.75, -1.0), {}, "seed_threshold"),
+        ("CDFJetCluPlugin", (0.7, 0.75), {"max_iterations": 0}, "max_iterations"),
+        ("CDFJetCluPlugin", (0.36, 0.75, 1.0, 0), {}, "cone_radius"),
+        ("CDFMidPointPlugin", (0.7, 1.0), {}, "overlap_threshold"),
+        ("ATLASConePlugin", (0.7, 2.0, math.nan), {}, "f must be"),
+        ("ATLASConePlugin", (0.7, 2.0, 1.0), {}, "f must be"),
+        ("D0RunIConePlugin", (0.7, 0.0), {}, "JETmne"),
+        ("D0RunIpre96ConePlugin", (0.7, 0.0), {}, "JETmne"),
         ("TrackJetPlugin", (0.5, fastjet.external_scheme), {}, "jet_recombination"),
         ("NestedDefsPlugin", ([],), {}, "at least one"),
     ],
@@ -353,6 +364,25 @@ def test_pickling_keeps_a_recombination_scheme_set_later():
     jetdef.set_recombination_scheme(fastjet.WTA_pt_scheme)
     loaded = pickle.loads(pickle.dumps(jetdef))
     assert loaded.description() == jetdef.description()
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda inner: fastjet.GridJetPlugin(2.0, 0.2, inner),
+        lambda inner: fastjet.NestedDefsPlugin([inner]),
+    ],
+)
+def test_changing_an_inner_definition_later_has_no_effect(make):
+    inner = J(fastjet.genkt_algorithm, 0.4, 0.5)
+    inner.set_extra_param(1.0)
+    plugin = make(inner)
+    before = J(plugin)
+    assert inner.description() in before.description()
+    shown = repr(before)
+    inner.set_recombination_scheme(fastjet.WTA_pt_scheme)
+    assert repr(before) == shown
+    assert J(plugin).description() == before.description()
 
 
 @pytest.mark.parametrize("plugin", PLUGINS, ids=_name)
@@ -432,3 +462,38 @@ def test_graphed_tells_definitions_apart():
     hashes.append(content_hash(track_jets[0], fastjet.pt_scheme))
     assert len(set(hashes)) == len(hashes)
     assert content_hash(fastjet.TrackJetPlugin(0.5)) == hashes[0]
+
+
+class _ScaledRecombiner:
+    """The E scheme, with the energy of every combination multiplied by ``scale``."""
+
+    def __init__(self, scale):
+        self.scale = scale
+
+    def __str__(self):
+        return f"scaled by {self.scale}"
+
+    def preprocess(self, particle):
+        pass
+
+    def recombine(self, a, b):
+        e = (a.E() + b.E()) * self.scale
+        return fastjet.PseudoJet(a.px() + b.px(), a.py() + b.py(), a.pz() + b.pz(), e)
+
+
+def test_graphed_tells_recombiners_apart():
+    graphed = pytest.importorskip("graphed")
+    ga = pytest.importorskip("graphed.awkward")
+    events = _events()[1:2]
+    behavior = vector.backends.awkward.behavior
+    session = graphed.Session(ga.AwkwardBackend(behavior=behavior))
+    deferred = ga.from_awkward(session, "events", events)
+    recorded, expected = [], []
+    for scale in (1.0, 1.5):
+        jetdef = J(fastjet.JadePlugin())
+        jetdef.set_python_recombiner(_ScaledRecombiner(scale))
+        for data, jets in ((deferred, recorded), (events, expected)):
+            jets.append(fastjet.ClusterSequence(data, jetdef).exclusive_jets(n_jets=1))
+    energies = [jets.E.to_list() for jets in expected]
+    assert energies[0] != energies[1]
+    assert [session.materialize(jets).E.to_list() for jets in recorded] == energies

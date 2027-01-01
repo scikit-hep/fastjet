@@ -18,6 +18,8 @@ class Spec:
         for f in dataclasses.fields(self):
             if f.type == "int":
                 _check_int(f.name, getattr(self, f.name), f.metadata.get("min", 0))
+            elif "min" in f.metadata:
+                _check_min(f.name, getattr(self, f.name), f.metadata["min"])
             if f.type == "bool":
                 _check_bool(f.name, getattr(self, f.name))
             if "choices" in f.metadata:
@@ -59,6 +61,11 @@ def _check_int(name: str, value: int, minimum: int) -> None:
         raise ValueError(
             f"{name} must be an integer in [{minimum}, 2**31), not {value!r}"
         )
+
+
+def _check_min(name: str, value: float, minimum: float) -> None:
+    if not value >= minimum:  # also refuses NaN
+        raise ValueError(f"{name} must be at least {minimum}, not {value!r}")
 
 
 def _check_between(name: str, value: float, low: float, high: float) -> None:
