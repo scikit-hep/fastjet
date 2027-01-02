@@ -36,6 +36,9 @@ gives one value per event. Pass the jets' constituents instead, such as
 ``events.Jet.constituents.pf``. The same applies to any other momentum
 collection in an input record, such as an ``electrons`` field next to ``jets``.
 
+:class:`ValenciaPlugin` is the exception: it is a jet algorithm, to be passed to
+``fastjet.JetDefinition``.
+
 Every object is a frozen dataclass, so it is hashable and can be pickled and
 sent to dask workers. Each call builds its own C++ object.
 """
@@ -44,7 +47,6 @@ from __future__ import annotations
 
 import dataclasses
 import math
-import numbers
 from dataclasses import KW_ONLY, dataclass
 from typing import Any
 
@@ -52,6 +54,8 @@ import awkward as ak
 import numpy as np
 
 import fastjet._ext
+from fastjet._plugins import Plugin, _between
+from fastjet._spec import Spec as _Spec
 
 __all__ = [
     "AntiKT_Axes",
@@ -105,6 +109,7 @@ __all__ = [
     "SoftDrop",
     "UnnormalizedCutoffMeasure",
     "UnnormalizedMeasure",
+    "ValenciaPlugin",
     "WTA_CA_Axes",
     "WTA_GenKT_Axes",
     "WTA_HalfKT_Axes",
@@ -228,59 +233,6 @@ class _Callable:
         if not found:
             raise TypeError(f"no lists of jet constituents found: {_NEEDS_MOMENTA}")
         return out
-
-
-# ---------------------------------------------------------------------------
-# Parameter objects
-
-
-class _Spec:
-    """Common behavior of the frozen dataclasses in this module."""
-
-    def __post_init__(self) -> None:
-        # C++ takes the int fields as (unsigned) int: a float would be truncated, a negative wrap
-        for f in dataclasses.fields(self):
-            if f.type == "int":
-                _check_int(f.name, getattr(self, f.name), f.metadata.get("min", 0))
-            if f.type == "bool":
-                _check_bool(f.name, getattr(self, f.name))
-            if "choices" in f.metadata:
-                _check_choice(f.name, getattr(self, f.name), f.metadata["choices"])
-
-    def _positional_values(self) -> list[Any]:
-        """Constructor arguments in C++ order, dropping trailing defaults."""
-        values = [
-            getattr(self, f.name) for f in dataclasses.fields(self) if not f.kw_only
-        ]
-        while values and values[-1] is None:
-            values.pop()
-        return values
-
-    def __repr__(self) -> str:
-        fields = sorted(dataclasses.fields(self), key=lambda f: f.kw_only)
-        args = ", ".join(f"{f.name}={getattr(self, f.name)!r}" for f in fields)
-        return f"{type(self).__name__}({args})"
-
-
-def _check_choice(name: str, value: str, choices: tuple[str, ...]) -> None:
-    if value not in choices:
-        raise ValueError(f"{name} must be one of {choices}, not {value!r}")
-
-
-def _check_bool(name: str, value: bool) -> None:
-    if not isinstance(value, (bool, np.bool_)):
-        raise TypeError(f"{name} must be True or False, not {value!r}")
-
-
-def _check_int(name: str, value: int, minimum: int) -> None:
-    if (
-        isinstance(value, bool)
-        or not isinstance(value, numbers.Integral)
-        or not minimum <= value < 2**31
-    ):
-        raise ValueError(
-            f"{name} must be an integer in [{minimum}, 2**31), not {value!r}"
-        )
 
 
 # ---------------------------------------------------------------------------
@@ -875,3 +827,24 @@ class SoftDrop(_Callable, _Spec):
             with_name="Momentum4D",
             highlevel=False,
         )
+
+
+# ---------------------------------------------------------------------------
+# Jet algorithms
+
+
+@dataclass(frozen=True, repr=False)
+class ValenciaPlugin(Plugin):
+    """The Valencia algorithm for e+e- collisions (``fastjet::contrib::ValenciaPlugin``).
+
+    Args:
+        R: jet radius parameter.
+        beta: exponent of the energies in the distances. 1 clusters like kt, 0 like
+            Cambridge/Aachen and -1 like anti-kt.
+        gamma: exponent of the sine of the polar angle in the beam distance, which
+            makes jets shrink in the forward regions. ``None`` (default): ``beta``.
+    """
+
+    R: float = _between(0, math.inf)
+    beta: float
+    gamma: float | None = None

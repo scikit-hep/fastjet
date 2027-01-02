@@ -19,6 +19,23 @@ import fastjet._ext
 import fastjet._pyjet
 import fastjet._swig
 import fastjet.contrib
+from fastjet._plugins import (
+    ATLASConePlugin,  # noqa: F401
+    CDFJetCluPlugin,  # noqa: F401
+    CDFMidPointPlugin,  # noqa: F401
+    CMSIterativeConePlugin,  # noqa: F401
+    D0RunIConePlugin,  # noqa: F401
+    D0RunIIConePlugin,  # noqa: F401
+    D0RunIpre96ConePlugin,  # noqa: F401
+    EECambridgePlugin,  # noqa: F401
+    GridJetPlugin,  # noqa: F401
+    JadePlugin,  # noqa: F401
+    NestedDefsPlugin,  # noqa: F401
+    SISConePlugin,  # noqa: F401
+    SISConeSphericalPlugin,  # noqa: F401
+    TrackJetPlugin,  # noqa: F401
+)
+from fastjet._plugins import Plugin as _Plugin
 from fastjet._swig import (
     AreaDefinition,  # noqa: F401
     BackgroundEstimatorBase,  # noqa: F401
@@ -163,7 +180,7 @@ from fastjet._swig import (
     ee_genkt_algorithm,  # noqa: F401
     ee_kt_algorithm,  # noqa: F401
     eulergamma,  # noqa: F401
-    external_scheme,  # noqa: F401
+    external_scheme,
     fastjet_version_string,  # noqa: F401
     genkt_algorithm,  # noqa: F401
     genkt_for_passive_algorithm,  # noqa: F401
@@ -247,6 +264,10 @@ class JetDefinition(JetDefinitionNoCast):
         ``JetDefinition(alg, R, a, b)`` as strategy ``a`` and scheme ``b``. That order
         now raises a ``TypeError``, or warns when both are valid either way round.
 
+        `JetDefinition(plugin)`
+
+        uses one of the plugin algorithms, such as ``fastjet.JadePlugin()``.
+
         """
         if any(a is None for a in (jet_algorithm_in, *args, *kwargs.values())):
             raise TypeError("JetDefinition arguments cannot be None")
@@ -261,6 +282,17 @@ class JetDefinition(JetDefinitionNoCast):
                 stacklevel=2,
             )
             del kwargs["R_in"]
+
+        if isinstance(jet_algorithm_in, _Plugin):
+            if args or kwargs:
+                raise TypeError(
+                    "JetDefinition takes no arguments after a plugin; to change the "
+                    "recombination scheme, call set_recombination_scheme"
+                )
+            self.args, self.kwargs = (jet_algorithm_in,), {}
+            super().__init__()
+            jet_algorithm_in._set_on(self)
+            return
 
         full_form = len(args) == 4 and (n < 2 or isinstance(args[1], int))
         if is_plugin or full_form:
@@ -336,9 +368,27 @@ class JetDefinition(JetDefinitionNoCast):
             *args, strategy, scheme = args
             kwargs = {"recomb_scheme_in": scheme, "strategy_in": strategy}
         self.__init__(*args, **kwargs)
+        # set_recombination_scheme may have been called since; earlier releases did not
+        # store this
+        scheme = state.get("recombination_scheme", external_scheme)
+        if scheme != external_scheme:
+            self.set_recombination_scheme(scheme)
 
     def __getstate__(self):
-        return {"args": self.args, "kwargs": self.kwargs}
+        return {
+            "args": self.args,
+            "kwargs": self.kwargs,
+            "recombination_scheme": self.recombination_scheme(),
+        }
+
+    def __repr__(self):
+        # FastJet's description of a definition with a plugin does not name the
+        # recombiner, nor every argument of some plugins
+        description = self.description()
+        if isinstance(self.args[0], _Plugin):
+            recombiner = fastjet._ext.recombiner_description(self)
+            description = f"{self.args[0]!r} and {recombiner}"
+        return f"<JetDefinition: {description}>"
 
 
 class ClusterSequence:  # The super class

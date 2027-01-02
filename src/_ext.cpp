@@ -38,6 +38,8 @@
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
 
+#include "_swig.hpp"
+
 namespace fj = fastjet;
 namespace py = pybind11;
 using namespace pybind11::literals;
@@ -125,22 +127,6 @@ Enum from_name(const std::map<std::string, Enum> &names,
 }
 } // namespace njettiness
 
-typedef struct {
-  PyObject_HEAD void *ptr;
-  void *ty;
-  int own;
-  PyObject *next;
-} SwigPyObject;
-
-template <typename T> T swigtocpp(py::object obj) {
-  // unwraps python object to get the cpp pointer
-  // from the swig bindings
-  auto upointer = obj.attr("this").ptr();
-  auto swigpointer = reinterpret_cast<SwigPyObject *>(upointer);
-  auto objpointervoid = swigpointer->ptr;
-  auto objpointer = reinterpret_cast<T>(objpointervoid);
-  return objpointer;
-}
 class output_wrapper {
 public:
   std::vector<std::shared_ptr<fj::ClusterSequence>> cse;
@@ -196,6 +182,8 @@ output_wrapper interfacemulti(array_d pxi, array_d pyi, array_d pzi, array_d Ei,
 
 // Defined in _contrib.cpp: columnar fastjet-contrib substructure tools.
 void register_contrib(py::module_ &m);
+// Defined in _plugins.cpp: jet algorithms provided as plugins.
+void register_plugins(py::module_ &m);
 
 PYBIND11_MODULE(_ext, m) {
   using namespace fastjet;
@@ -213,6 +201,7 @@ PYBIND11_MODULE(_ext, m) {
   });
 
   register_contrib(m);
+  register_plugins(m);
 
   m.def("interfacemulti", &interfacemulti,
         py::return_value_policy::take_ownership);

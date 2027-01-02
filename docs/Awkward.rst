@@ -68,7 +68,7 @@ The JetDefinition class takes `JetAlgorithms <http://fastjet.fr/repo/doxygen-3.4
 
   For :math:`\pi < R < 3\pi` and :math:`p=1` it gives the ``ee_kt`` algorithm.
 * ``cambridge_for_passive_algorithm`` : A version of cambridge with a special distance measure for particles with ``pt < extra_param()``. This is not usually intended for end users, but is instead automatically selected when requesting a passive Cambridge area.
-* Other algorithms that are not mentioned are most likely not implemented yet.
+* Other algorithms, such as SISCone and the :math:`e^+e^-` JADE and Cambridge algorithms, are plugins: see :doc:`plugins`.
 
 For a more complete description of the algorithms, please refer to the `fastjet manual <http://fastjet.fr/repo/fastjet-doc-3.4.1.pdf>`__.
 

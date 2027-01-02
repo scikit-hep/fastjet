@@ -4,6 +4,7 @@
 
    Awkward
    particle
+   plugins
    contrib
 
 .. toctree::

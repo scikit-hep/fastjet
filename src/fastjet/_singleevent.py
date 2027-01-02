@@ -1,14 +1,13 @@
-import warnings
-
 import awkward as ak
 import numpy as np
 
 import fastjet._ext
+import fastjet._utils
 
 _default_taus_njettiness = [1, 2, 3, 4]
 
 
-class _classsingleevent:
+class _classsingleevent(fastjet._utils.WarnsForExclusive):
     def __init__(self, data, jetdef):
         self.jetdef = jetdef
         self.data = self.single_to_jagged(data)
@@ -65,25 +64,6 @@ class _classsingleevent:
             )
         )
         return single
-
-    def _warn_for_exclusive(self):
-        if (
-            self.jetdef
-            not in [
-                fastjet.kt_algorithm,
-                fastjet.cambridge_algorithm,
-                fastjet.ee_kt_algorithm,
-                fastjet.plugin_algorithm,
-            ]
-        ) and (
-            (self.jetdef not in [fastjet.kt_algorithm, fastjet.cambridge_algorithm])
-            or self.jetdef.extra_param() < 0
-        ):
-            warnings.formatwarning = fastjet.formatwarning
-            warnings.warn(
-                "dcut and exclusive jets for jet-finders other than kt, C/A or genkt with p>=0 should be interpreted with care.",
-                stacklevel=2,
-            )
 
     def inclusive_jets(self, min_pt):
         np_results = self._results.to_numpy(min_pt)
